@@ -208,4 +208,202 @@ describe("probeOmlx", () => {
     expect(model.vision).toBeUndefined();
     expect(model.context).toBe(4096);
   });
+
+  it("keys results by model_alias when the server serves an alias", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "deepseek-v3-q4",
+            model_alias: "chat-model",
+            loaded: true,
+            model_type: "llm",
+            max_context_window: 131072,
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    const aliased = result.models["chat-model"];
+    expect(aliased).toBeDefined();
+    expect(aliased.context).toBe(131072);
+    expect(result.models["deepseek-v3-q4"]).toBeUndefined();
+  });
+
+  it("keys results by id when model_alias is null, empty, or non-string", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          { id: "plain-model", model_alias: null, loaded: true },
+          { id: "blank-alias", model_alias: "", loaded: true },
+          { id: "numeric-alias", model_alias: 42, loaded: true },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    expect(Object.keys(result.models).sort()).toEqual([
+      "blank-alias",
+      "numeric-alias",
+      "plain-model",
+    ]);
+  });
+
+  it("maps reasoning_efforts to reasoning and the exact effort set when levels are absent", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "reasoning-model",
+            loaded: true,
+            model_type: "llm",
+            reasoning_efforts: ["low", "medium", "xhigh"],
+            reasoning_levels: null,
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    const meta = result.models["reasoning-model"];
+    expect(meta.reasoning).toBe(true);
+    expect(meta.efforts).toEqual(["low", "medium", "xhigh"]);
+  });
+
+  it("maps reasoning_levels to reasoning and the exact stop set", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "level-model",
+            loaded: true,
+            model_type: "llm",
+            reasoning_efforts: null,
+            reasoning_levels: ["off", "low", "high", "max"],
+            thinking_default: null,
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    const meta = result.models["level-model"];
+    expect(meta.reasoning).toBe(true);
+    expect(meta.efforts).toEqual(["off", "low", "high", "max"]);
+  });
+
+  it("prefers reasoning_levels over reasoning_efforts when both are reported", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "both-model",
+            loaded: true,
+            model_type: "llm",
+            reasoning_efforts: ["low", "medium", "xhigh"],
+            reasoning_levels: ["off", "low", "medium", "xhigh"],
+            thinking_default: true,
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    const meta = result.models["both-model"];
+    expect(meta.reasoning).toBe(true);
+    expect(meta.efforts).toEqual(["off", "low", "medium", "xhigh"]);
+  });
+
+  it("maps toggle-only reasoning_levels to reasoning and the off/on stops", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "toggle-model",
+            loaded: true,
+            model_type: "llm",
+            reasoning_efforts: null,
+            reasoning_levels: ["off", "on"],
+            thinking_default: true,
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    const meta = result.models["toggle-model"];
+    expect(meta.reasoning).toBe(true);
+    expect(meta.efforts).toEqual(["off", "on"]);
+  });
+
+  it("maps thinking_default true to reasoning without efforts", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "thinking-model",
+            loaded: true,
+            model_type: "llm",
+            reasoning_efforts: null,
+            reasoning_levels: [],
+            thinking_default: true,
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    const meta = result.models["thinking-model"];
+    expect(meta.reasoning).toBe(true);
+    expect(meta.efforts).toBeUndefined();
+  });
+
+  it("leaves reasoning undefined when no reasoning field is reported", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "plain-llm",
+            loaded: true,
+            model_type: "llm",
+            reasoning_efforts: null,
+            reasoning_levels: null,
+            thinking_default: null,
+          },
+          {
+            id: "thinking-off",
+            loaded: true,
+            model_type: "llm",
+            reasoning_efforts: [],
+            reasoning_levels: [],
+            thinking_default: false,
+          },
+          { id: "no-fields", loaded: true },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    for (const id of ["plain-llm", "thinking-off", "no-fields"]) {
+      expect(result.models[id].reasoning).toBeUndefined();
+      expect(result.models[id].efforts).toBeUndefined();
+    }
+  });
 });

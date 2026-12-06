@@ -15,7 +15,18 @@ import {
 interface OmlxModelStatus {
   id: string;
   loaded: boolean;
+  /** ID the server serves the model under when it differs from `id`. */
+  model_alias?: string | null;
   model_type?: string;
+  /** Effort levels the chat template accepts (template detection; null when
+   * it reads no `reasoning_effort`). */
+  reasoning_efforts?: string[] | null;
+  /** The chat reasoning slider stops the server publishes for clients: the
+   * effort ladder with `off` prepended when the model has a thinking toggle,
+   * or `off`/`on` for toggle-only models. */
+  reasoning_levels?: string[] | null;
+  /** Whether the model thinks by default. */
+  thinking_default?: boolean | null;
   max_context_window?: number | null;
   max_tokens?: number | null;
   estimated_size?: number | null;
@@ -24,6 +35,13 @@ interface OmlxModelStatus {
 /** Shape of the oMLX /v1/models/status response body. */
 interface OmlxStatusResponse {
   models: OmlxModelStatus[];
+}
+
+/** A copied array when it holds at least one entry, else undefined. */
+function nonEmptyArray(
+  value: string[] | null | undefined,
+): string[] | undefined {
+  return Array.isArray(value) && value.length > 0 ? [...value] : undefined;
 }
 
 /**
@@ -68,7 +86,32 @@ export const probeOmlx: ProviderProbe = async (
         }
       }
 
-      models[entry.id] = meta;
+      // Positive reasoning evidence only: `reasoning` stays undefined when
+      // the server reports nothing, so it never claims what is unknown.
+      // `reasoning_levels` is the server's published stop list (the effort
+      // ladder plus the off/on toggle stops), so it is authoritative and
+      // emitted verbatim; `reasoning_efforts` is template detection that
+      // misses effort support the server injects via family patches, so it
+      // is only the fallback.
+      const levels = nonEmptyArray(entry.reasoning_levels);
+      const efforts = nonEmptyArray(entry.reasoning_efforts);
+      if (levels) {
+        meta.reasoning = true;
+        meta.efforts = levels;
+      } else if (efforts) {
+        meta.reasoning = true;
+        meta.efforts = efforts;
+      } else if (entry.thinking_default === true) {
+        meta.reasoning = true;
+      }
+
+      // Servers that serve API aliases list the alias as the served ID and
+      // the repo name here; discovery joins probe metas against served IDs,
+      // so key by the alias exactly when the server reports one.
+      const alias = entry.model_alias;
+      const key =
+        typeof alias === "string" && alias.length > 0 ? alias : entry.id;
+      models[key] = meta;
     }
 
     return { models };

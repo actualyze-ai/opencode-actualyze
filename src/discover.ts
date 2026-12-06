@@ -55,7 +55,13 @@ export const UNKNOWN_OUTPUT_LIMIT = 0;
 const LIST_TIMEOUT_MS = 10_000;
 
 export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
-export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+/**
+ * The known effort levels, plus any level a server probe reports (e.g.
+ * oMLX's `xhigh`); unknown strings pass through to `settings.reasoningEffort`.
+ */
+export type ReasoningEffort =
+  | (typeof REASONING_EFFORTS)[number]
+  | (string & {});
 
 /** A provider to discover, with its credential already resolved. */
 export interface DiscoveryTarget {
@@ -322,6 +328,14 @@ export function sanitizeProbeMeta(value: unknown): ProbeModelMeta | undefined {
     meta.inputModalities = INPUT_MODALITIES.filter((modality) =>
       reported.includes(modality),
     );
+  }
+  if (Array.isArray(value.efforts)) {
+    // Keep only non-empty effort names; a malformed entry never drops the rest.
+    const reported: unknown[] = value.efforts;
+    const efforts = reported
+      .map((effort) => nonEmptyString(effort))
+      .filter((effort): effort is string => effort !== undefined);
+    if (efforts.length > 0) meta.efforts = efforts;
   }
   const cost = sanitizeCost(value.cost);
   if (cost) meta.cost = cost;
@@ -676,13 +690,18 @@ function mapModel(
 
   // Actualyze's OpenAI-compatible chat endpoint does not translate
   // `reasoning_effort` into the upstream provider's thinking settings, so
-  // effort variants would change nothing there.
+  // effort variants would change nothing there. A probe that reports the
+  // server's own effort set (oMLX) emits exactly that set.
+  const probeEfforts =
+    meta?.efforts !== undefined && meta.efforts.length > 0
+      ? [...meta.efforts]
+      : REASONING_EFFORTS;
   const variants =
     options.reasoningVariants &&
     probeKey !== "actualyze" &&
     !embedding &&
     isOn(reasoning)
-      ? REASONING_EFFORTS
+      ? probeEfforts
       : [];
 
   const evidence: CatalogModelRecord = {

@@ -213,6 +213,17 @@ describe("variants", () => {
     expect(one({ reasoning: true }).patch.variants).toEqual(efforts);
   });
 
+  it("emits the probe-reported effort set when the probe reports one", () => {
+    expect(
+      one({ reasoning: true, efforts: ["low", "medium", "xhigh"] }).patch
+        .variants,
+    ).toEqual(["low", "medium", "xhigh"]);
+  });
+
+  it("ignores a reported effort set when reasoning is unknown", () => {
+    expect(one({ efforts: ["low", "xhigh"] }).patch.variants).toEqual([]);
+  });
+
   it("adds none on another package", () => {
     expect(
       one({ reasoning: true }, { reasoningVariants: false }).patch.variants,

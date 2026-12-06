@@ -453,6 +453,29 @@ describe("discoverProvider probes", () => {
     ]);
   });
 
+  it("enriches an alias-keyed probe meta by the served id", async () => {
+    probeControl.override = async () => ({
+      key: "omlx",
+      probe: async () => ({
+        models: {
+          "chat-model": {
+            reasoning: true,
+            efforts: ["low", "medium", "xhigh"],
+          },
+        },
+      }),
+    });
+    mockFetch.mockResolvedValue(listResponse([vllmEntry("chat-model")]));
+    const result = await discoverProvider({ ...target, probe: "omlx" });
+    expect(result.ok && result.inventory.models).toEqual([
+      {
+        id: "chat-model",
+        created: 1_700_000_000,
+        meta: { reasoning: true, efforts: ["low", "medium", "xhigh"] },
+      },
+    ]);
+  });
+
   it("keeps the listed models when the probe throws", async () => {
     probeControl.override = async () => ({
       key: "omlx",
@@ -502,5 +525,21 @@ describe("sanitizeProbeMeta", () => {
     expect(
       sanitizeProbeMeta({ cost: { input: 3, output: 15, cacheRead: 0.3 } }),
     ).toEqual({ cost: { input: 3, output: 15, cacheRead: 0.3 } });
+  });
+
+  it("keeps reported effort levels and drops malformed entries", () => {
+    expect(sanitizeProbeMeta({ efforts: ["low", "medium", "xhigh"] })).toEqual({
+      efforts: ["low", "medium", "xhigh"],
+    });
+    expect(sanitizeProbeMeta({ efforts: ["low", "", 7, null] })).toEqual({
+      efforts: ["low"],
+    });
+    expect(
+      sanitizeProbeMeta({
+        efforts: ["", 7],
+        reasoning: true,
+      }),
+    ).toEqual({ reasoning: true });
+    expect(sanitizeProbeMeta({ efforts: "low" })).toEqual({});
   });
 });
