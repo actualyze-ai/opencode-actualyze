@@ -94,15 +94,13 @@ export class TuiRenderer {
   setStyledText(node: TuiNode<"text">, spans: readonly StyledSpan[]): void {
     const style = this.#style;
     if (!style) throw new Error("styled text needs @opentui/core");
-    const chunks = spans.map(
-      (span): TextChunk => ({
-        __isChunk: true,
-        text: span.text,
-        ...(span.fg === undefined ? {} : { fg: style.parseColor(span.fg) }),
-        ...(span.bg === undefined ? {} : { bg: style.parseColor(span.bg) }),
-        ...(span.bold ? { attributes: style.TextAttributes.BOLD } : {}),
-      }),
-    );
+    const chunks = spans.map((span): TextChunk => ({
+      __isChunk: true,
+      text: span.text,
+      ...(span.fg === undefined ? {} : { fg: style.parseColor(span.fg) }),
+      ...(span.bg === undefined ? {} : { bg: style.parseColor(span.bg) }),
+      ...(span.bold ? { attributes: style.TextAttributes.BOLD } : {}),
+    }));
     node.renderable.content = new style.StyledText(chunks);
   }
 

@@ -396,9 +396,7 @@ async function readFacts(context: Context, ref: LocationRef): Promise<Facts> {
     integrationID,
     provider: provider
       ? {
-          endpoint: actualyzeEndpoint(
-            (provider.settings as Record<string, unknown> | undefined)?.baseURL,
-          ),
+          endpoint: actualyzeEndpoint(provider.settings?.baseURL),
         }
       : undefined,
     integration: integrationFacts(integration),

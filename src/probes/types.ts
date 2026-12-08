@@ -10,6 +10,14 @@ export interface ProbeModelMeta {
   toolCall?: boolean;
   /** Authoritative reasoning/thinking support; false blocks fallback only. */
   reasoning?: boolean;
+  /**
+   * Reasoning effort levels the server accepts as `reasoning_effort` for the
+   * model (e.g. `["off", "low", "high", "max"]`). When present alongside
+   * `reasoning: true`, discovery emits these as effort variants instead of
+   * the default low/medium/high set. A server's published stop list wins
+   * over its template-detected effort set.
+   */
+  efforts?: readonly string[];
   /** Whether the model supports temperature control */
   temperature?: boolean;
   /** Authoritative image/attachment support; false blocks fallback only. */

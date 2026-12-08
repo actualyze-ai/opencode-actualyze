@@ -2,9 +2,9 @@
 
 ## Prerequisites
 
-- Node.js 22.18 or later. CI runs Node 24. `scripts/live-check.mjs` imports a
-  TypeScript source file directly and needs a Node version that strips types
-  by default.
+- Node.js 24 or later. The embedded OpenCode host in the E2E lane uses
+  `await using`, which Node 22 cannot parse. `scripts/live-check.mjs` imports
+  a TypeScript source file directly, which Node 24 runs without a flag.
 - npm.
 - For the live harness and the live TUI scenarios only: an installed
   OpenCode 2 CLI (`opencode`), tested with 2.1.3. The TUI scenarios drive it
@@ -817,7 +817,10 @@ opencode-actualyze/
 ├── eslint.config.js
 ├── .husky/
 └── .github/workflows/
-    ├── ci.yml                # Pull request → check
+    ├── ci.yml                # Pull request, merge group, main → check, workflow lint
+    ├── codeql.yml            # Pull request, merge group, main, weekly → CodeQL
+    ├── dependency-review.yml # Pull request, merge group → dependency review
+    ├── scorecard.yml         # main, weekly → OpenSSF Scorecard
     └── release.yml           # Tag → check, compile, npm publish, GitHub Release
 ```
 
@@ -842,8 +845,18 @@ or the transforms, also run the live harness and `live-check.mjs`; for
 changes to the TUI, run `scripts/live-tui.mjs`. Say in the pull request which
 checks you ran.
 
-`main` accepts changes only through pull requests. `ci.yml` runs
-`npm run check` on each one.
+`main` accepts changes only through pull requests. Every pull request runs
+these workflows, which call the shared workflows in
+[actualyze-ai/oss-workflows](https://github.com/actualyze-ai/oss-workflows)
+(`ci.yml` calls `node-ci.yml`, the others call the workflow of the same
+name).
+
+- `ci.yml` runs `npm ci`, `npm run check` and `npm audit signatures` on
+  Node 24. It also lints every workflow with actionlint and zizmor.
+- `codeql.yml` runs CodeQL over the TypeScript sources and the workflows.
+- `dependency-review.yml` fails when a pull request adds a dependency with
+  a moderate or worse advisory, or one whose license is not on the shared
+  allow list.
 
 ## Releasing
 

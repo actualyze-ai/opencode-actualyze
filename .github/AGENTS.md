@@ -10,7 +10,10 @@
 
 ## Workflows
 
-- `ci.yml` runs `npm run check` on every pull request. `release.yml` runs on a `v*` tag push: check, compile, npm publish, GitHub Release. Keep the `release.yml` filename: the npm trusted publisher names it.
+- `ci.yml`, `codeql.yml`, `dependency-review.yml` and `scorecard.yml` are thin callers of reusable workflows in `actualyze-ai/oss-workflows`. `ci.yml` calls `node-ci.yml` and the others call the workflow of the same name. Each pins the workflow by full commit SHA with its tag in a comment, sets `permissions: {}` at the top and grants the calling job only what the oss-workflows README lists for that workflow. Move every pin to the same commit together.
+- `ci.yml` runs on pull requests, merge groups and pushes to `main`. Its jobs are `ci / check (node 24)` (`npm ci`, `npm run check`, `npm audit signatures`) and `ci / workflow lint` (actionlint and zizmor over every workflow, `release.yml` included). Node 22 is not in the matrix because the E2E lane's embedded OpenCode host (`@opencode/util`) uses `await using`, which Node 22 cannot parse.
+- `dependency-review.yml` fails a pull request that adds a dependency with a moderate or worse advisory or a license outside the shared allow list. Exempt a package from the license check (`allow-dependencies-licenses`) only with its reason recorded beside the entry.
+- `release.yml` runs on a `v*` tag push: check, compile, npm publish, GitHub Release. Keep the `release.yml` filename: the npm trusted publisher names it. Its actions are pinned by SHA. `package-manager-cache: false` keeps `actions/setup-node` from restoring an Actions cache into the release build.
 - `persist-credentials: false` on `release.yml`: the release job never pushes to git.
 - `prepack` lifecycle runs automatically on both `npm publish` and `npm pack`. Our `prepack` script runs `compile` (tsup). So `npm publish` compiles twice in CI (explicit step + lifecycle) — harmless, `--clean` ensures idempotency.
 

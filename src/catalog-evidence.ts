@@ -190,11 +190,7 @@ export interface ProviderFailure {
  * kept, or a credential switch revoked it).
  */
 export type CredentialSource =
-  | "connection"
-  | "settings"
-  | "headers"
-  | "none"
-  | "unresolved";
+  "connection" | "settings" | "headers" | "none" | "unresolved";
 
 export interface CatalogProviderRecord {
   id: string;

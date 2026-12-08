@@ -575,8 +575,7 @@ export function projectBrowser(
 export function initialSelection(
   rows: readonly BrowserRow[],
   current:
-    | { readonly providerID: string; readonly modelID: string }
-    | undefined,
+    { readonly providerID: string; readonly modelID: string } | undefined,
 ): BrowserRow | undefined {
   if (current) {
     const key = modelKey(current.providerID, current.modelID);
@@ -1415,8 +1414,7 @@ export interface BrowserViewOptions {
   readonly keyInput: Pick<KeyHandler, "on" | "off">;
   readonly terminal: TerminalSize;
   readonly current: () =>
-    | { readonly providerID: string; readonly modelID: string }
-    | undefined;
+    { readonly providerID: string; readonly modelID: string } | undefined;
   readonly actions: BrowserActions;
   readonly title?: string;
   readonly searchPlaceholder?: string;
