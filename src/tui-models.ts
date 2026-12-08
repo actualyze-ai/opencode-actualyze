@@ -48,8 +48,8 @@ export interface HostModel {
     readonly input: readonly string[];
     readonly output: readonly string[];
     /**
-     * Whether the model accepts a sampling temperature, from OpenCode 2.0.31;
-     * the pinned 2.0.26 types lack it, so it is read as `unknown` and checked.
+     * Whether the model accepts a sampling temperature, from OpenCode 2.0.31.
+     * Older hosts lack it, so it is read as `unknown` and checked.
      */
     readonly temperature?: unknown;
   };

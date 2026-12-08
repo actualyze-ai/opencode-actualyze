@@ -19,7 +19,7 @@ LM Studio, and KoboldCpp. The Ollama probe also covers llama.cpp and LocalAI.
 The Model Scout browser, `/modelscout`, lists every discovered model and
 where each value came from.
 
-The plugin requires OpenCode 2 and is tested against OpenCode 2.1.3.
+The plugin requires OpenCode 2 and is tested against OpenCode 2.4.6.
 
 ## Quick Start
 

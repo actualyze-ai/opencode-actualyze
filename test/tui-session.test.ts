@@ -1112,6 +1112,31 @@ describe("the picker's search", () => {
     },
   );
 
+  // OpenTUI's input throws on control characters, so each becomes a space.
+  it.each([
+    [
+      "with a connection",
+      (h: Harness) => h.setIntegrations(connected),
+      "Orion Cloud  Orion Model x ",
+    ],
+    ["without a connection", (_h: Harness) => undefined, "Orion Model x "],
+  ])(
+    "types a space for every control character in the names %s",
+    async (_label, arrange, query) => {
+      useFakeClock(GENERATED_AT);
+      const h = harness();
+      h.setHostProviders([hostProvider("orion", "Orion\tCloud\u0000")]);
+      h.setHostModels([hostModel("orion-model", "Orion\nModel\u001fx\u007f")]);
+      arrange(h);
+      await openForPicker(h);
+      h.press({ name: "return" });
+      const field = pickerSearch();
+      focusField(h, field);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(field.value).toBe(query);
+    },
+  );
+
   it("names a provider OpenCode does not list by its ID", async () => {
     useFakeClock(GENERATED_AT);
     const h = harness();

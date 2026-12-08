@@ -178,7 +178,31 @@ async function createHost(
     fs: { filewatcher: false },
     config: { project: false, content: JSON.stringify({ providers }) },
   });
-  return { host, location: { directory } };
+  const location = { directory };
+  await activated(host, location);
+  return { host, location };
+}
+
+/**
+ * Wait until scout's RPC answers at the location. The first request to a
+ * location starts its plugins, and until scout's setup has run the host
+ * answers an RPC call with `rpc.unavailable` instead of waiting.
+ */
+async function activated(
+  host: OpenCode.Interface,
+  location: { directory: string },
+): Promise<void> {
+  const ready = await eventually(async () => {
+    try {
+      await host.rpc(ModelScoutRpc).catalog({}, { location });
+      return true;
+    } catch (error) {
+      if ((error as { type?: unknown } | null)?.type === "rpc.unavailable")
+        return undefined;
+      throw error;
+    }
+  });
+  expect(ready).toBe(true);
 }
 
 async function eventually<T>(

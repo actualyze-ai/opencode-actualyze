@@ -439,6 +439,7 @@ function gatedReload() {
   const providerUpdates: number[] = [];
   let observed: Plugin.Context | undefined;
   let setups = 0;
+  let listChanges = 0;
   let entered: () => void = () => {};
   let release: () => void = () => {};
 
@@ -489,6 +490,18 @@ function gatedReload() {
       await reloading;
     },
     release: () => release(),
+    /**
+     * Change the host's plugin list by adding a plugin under a new ID. The
+     * host publishes `plugin.updated` only when the list changes, so this
+     * is what ends a held instance's wait after a reload of scout alone.
+     */
+    async changePluginList(host: OpenCode.Interface): Promise<void> {
+      listChanges += 1;
+      await host.plugin({
+        id: `added-plugin-${listChanges}`,
+        async setup() {},
+      });
+    },
     /** Scout's `actualyze` record, read in process, which needs no finished activation. */
     async record() {
       const payload = validateCatalogPayload(
@@ -530,7 +543,7 @@ describe("a reload of scout with a key connected while a later plugin loads", ()
     delete process.env.ACTUALYZE_API_KEY;
   });
 
-  it("sends the new key only to the configured base URL", async () => {
+  it("sends the new key nowhere until the plugin list changes, then only to the configured base URL", async () => {
     expect(await findModel(host!, location)).toBeDefined();
     expect(authorizations).toContain(`Bearer ${RELOAD_ENV_KEY}`);
     await gate.reload(host!);
@@ -556,6 +569,18 @@ describe("a reload of scout with a key connected while a later plugin loads", ()
     expect(productionAuthorizations).not.toContain(`Bearer ${RELOAD_KEY}`);
     release();
 
+    // Reloading scout alone leaves the plugin list unchanged, so the host
+    // publishes no `plugin.updated` and the replacing instance sends nothing.
+    const withNewKey = () =>
+      requests.filter((entry) => entry.authorization === `Bearer ${RELOAD_KEY}`)
+        .length +
+      productionAuthorizations.filter(
+        (value) => value === `Bearer ${RELOAD_KEY}`,
+      ).length;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(withNewKey()).toBe(0);
+
+    await gate.changePluginList(host!);
     expect(
       await eventually(
         async () =>
@@ -595,7 +620,7 @@ describe("a reload of scout that outlasts the plugin list rule", () => {
     delete process.env.ACTUALYZE_API_KEY;
   });
 
-  it("sends nothing anywhere until plugin.updated, then discovers at the configured base URL", async () => {
+  it("stays held after the reload ends, sends nothing anywhere, then discovers at the configured base URL once the plugin list changes", async () => {
     expect(await findModel(host!, location)).toBeDefined();
     const sent = () => ({
       mock: requests.length,
@@ -621,7 +646,14 @@ describe("a reload of scout that outlasts the plugin list rule", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(sent()).toEqual(before);
 
+    // The reload ends with the plugin list unchanged, so the host publishes
+    // no `plugin.updated` and the instance stays held.
     gate.release();
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    expect(sent()).toEqual(before);
+    expect((await gate.record())?.held).toBe(true);
+
+    await gate.changePluginList(host!);
     expect(
       await eventually(
         async () =>

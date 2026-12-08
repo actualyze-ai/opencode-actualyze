@@ -208,9 +208,13 @@ const PICKER_WAIT_MS = 1_000;
  * model, so the search is the model's name alone.
  */
 function pickerQuery(context: Context, names: PickerNames): string {
-  return hasConnection(context)
+  const query = hasConnection(context)
     ? `${names.provider} ${names.model}`
     : names.model;
+  // Names come from servers. OpenTUI's input throws on a value with control
+  // characters, and the picker fuzzy-matches words, so each becomes a space.
+  // eslint-disable-next-line no-control-regex
+  return query.replace(/[\u0000-\u001f\u007f]/g, " ");
 }
 
 /** Whether any integration has a connection, which is how OpenCode's picker decides it. */
