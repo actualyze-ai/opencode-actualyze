@@ -126,7 +126,7 @@
     "solid-js": "1.9.17",
     "tsup": "^9.0.0",
     "tuistory": "^0.10.0",
-    "typescript": "^5.9.3",
+    "typescript": "~6.0.3",
     "typescript-eslint": "^8.58.1",
     "vitest": "^5.1.2"
   },
