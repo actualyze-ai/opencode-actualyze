@@ -149,46 +149,58 @@ function sha256(parts: readonly string[]): string {
  */
 const SCRYPT_OPTIONS = { N: 2 ** 14, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const FINGERPRINT_CACHE_LIMIT = 256;
-const FINGERPRINTS_SYMBOL = Symbol.for(
-  "opencode-actualyze/secret-fingerprints/v1",
+const FINGERPRINTER_SYMBOL = Symbol.for(
+  "opencode-actualyze/secret-fingerprinter/v1",
 );
 
 /** What a fingerprint covers. Each kind derives with its own salt. */
 export type FingerprintKind = "settings" | "headers" | "connection";
 
-type FingerprintHolder = { [FINGERPRINTS_SYMBOL]?: Map<string, string> };
+type Fingerprinter = (kind: FingerprintKind, value: string) => string;
+type FingerprinterHolder = { [FINGERPRINTER_SYMBOL]?: Fingerprinter };
 
 /**
- * Derived fingerprints, shared by every location in the process like the
- * discovery store, so each secret costs one derivation per process. Values
- * the process has dropped leave the cache once it reaches its limit.
+ * A scrypt derivation with a cache of the most recently used results. The
+ * cache is private to the returned function. Once it is full, the least
+ * recently used result is dropped first.
  */
-function fingerprintCache(): Map<string, string> {
-  const holder = globalThis as FingerprintHolder;
-  holder[FINGERPRINTS_SYMBOL] ??= new Map();
-  return holder[FINGERPRINTS_SYMBOL];
+function createFingerprinter(): Fingerprinter {
+  const cache = new Map<string, string>();
+  return (kind, value) => {
+    const cacheKey = `${kind}\n${value}`;
+    const cached = cache.get(cacheKey);
+    if (cached !== undefined) {
+      cache.delete(cacheKey);
+      cache.set(cacheKey, cached);
+      return cached;
+    }
+    const derived = scryptSync(
+      value,
+      `opencode-actualyze:${kind}`,
+      32,
+      SCRYPT_OPTIONS,
+    ).toString("hex");
+    if (cache.size >= FINGERPRINT_CACHE_LIMIT) {
+      const oldest = cache.keys().next();
+      if (!oldest.done) cache.delete(oldest.value);
+    }
+    cache.set(cacheKey, derived);
+    return derived;
+  };
 }
 
 /**
  * Fingerprint of a secret value, derived with scrypt and never reversible
  * to the value. It is deterministic, because stored bindings are found
- * again by it after a restart. It is cached, because the model transform
- * computes it synchronously.
+ * again by it after a restart. Results are cached, because the model
+ * transform computes it synchronously. The derivation is shared on
+ * `globalThis` like the discovery store, so every location in the process
+ * uses one cache and a secret is derived again only after it has left it.
  */
 export function fingerprint(kind: FingerprintKind, value: string): string {
-  const cache = fingerprintCache();
-  const cacheKey = `${kind}\n${value}`;
-  const cached = cache.get(cacheKey);
-  if (cached !== undefined) return cached;
-  const derived = scryptSync(
-    value,
-    `opencode-actualyze:${kind}`,
-    32,
-    SCRYPT_OPTIONS,
-  ).toString("hex");
-  if (cache.size >= FINGERPRINT_CACHE_LIMIT) cache.clear();
-  cache.set(cacheKey, derived);
-  return derived;
+  const holder = globalThis as FingerprinterHolder;
+  holder[FINGERPRINTER_SYMBOL] ??= createFingerprinter();
+  return holder[FINGERPRINTER_SYMBOL](kind, value);
 }
 
 export interface TargetIdentity {

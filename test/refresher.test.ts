@@ -1820,6 +1820,29 @@ describe("persistence", () => {
     expect(keys()).toEqual([`${STORAGE_PREFIX}${binding.key}`]);
   });
 
+  it("seeds and cleans up current entries when the legacy scan fails", async () => {
+    const { storage, keys } = memoryStorage({
+      [`${STORAGE_PREFIX}${binding.key}`]: toPersisted(binding),
+      [`${STORAGE_PREFIX}junk`]: { version: PERSISTED_VERSION },
+      [`${LEGACY_STORAGE_PREFIX}${"d".repeat(64)}`]: { version: 1 },
+    });
+    const failing: StorageLike = {
+      ...storage,
+      scan: (options) =>
+        options.prefix === LEGACY_STORAGE_PREFIX
+          ? Promise.reject(new Error("storage unavailable"))
+          : storage.scan(options),
+    };
+    const store = createStore();
+    await expect(loadPersisted(failing, store)).resolves.toBeUndefined();
+    expect(store.served(binding.key)).toBeDefined();
+    // The legacy entry stays until a later load can scan it.
+    expect(keys()).toEqual([
+      `${LEGACY_STORAGE_PREFIX}${"d".repeat(64)}`,
+      `${STORAGE_PREFIX}${binding.key}`,
+    ]);
+  });
+
   it("keeps the newest 128 entries across scan pages and removes the rest", async () => {
     const entries: Record<string, unknown> = {};
     const bindings: Binding[] = [];

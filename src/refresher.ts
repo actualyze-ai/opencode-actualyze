@@ -514,8 +514,6 @@ export async function loadPersisted(
     if (binding) found.push(binding);
     else discard.push(entry.key);
   }
-  for (const entry of await scanAll(storage, LEGACY_STORAGE_PREFIX))
-    discard.push(entry.key);
   found.sort(
     (left, right) =>
       Date.parse(right.inventory.completedAt) -
@@ -525,6 +523,14 @@ export async function loadPersisted(
     discard.push(`${STORAGE_PREFIX}${binding.key}`);
   for (const binding of found.slice(0, MAX_PERSISTED_BINDINGS))
     store.seed(binding);
+  // Legacy entries are removed after the current ones are seeded, so a
+  // failed cleanup never keeps a valid binding from being served.
+  try {
+    for (const entry of await scanAll(storage, LEGACY_STORAGE_PREFIX))
+      discard.push(entry.key);
+  } catch {
+    // The next start tries again.
+  }
   await Promise.all(discard.map((key) => storage.remove(key).catch(() => {})));
 }
 
