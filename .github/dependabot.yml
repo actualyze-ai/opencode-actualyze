@@ -22,8 +22,8 @@ updates:
       - "dependencies"
     cooldown:
       default-days: 7
-    # An entry that lists every update type stops version updates only, so a
-    # security update for the package still opens a pull request.
+    # These entries stop version updates only. They do not suppress security
+    # updates for the packages they name.
     ignore:
       # Keep the type definitions on the oldest Node.js major that
       # engines.node allows. A newer major would type-check APIs that Node
