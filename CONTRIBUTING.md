@@ -2,9 +2,9 @@
 
 ## Prerequisites
 
-- Node.js 22.18 or later. CI runs Node 24. `scripts/live-check.mjs` imports a
-  TypeScript source file directly and needs a Node version that strips types
-  by default.
+- Node.js 24 or later. The embedded OpenCode host in the E2E lane uses
+  `await using`, which Node 22 cannot parse. `scripts/live-check.mjs` imports
+  a TypeScript source file directly, which Node 24 runs without a flag.
 - npm.
 - For the live harness and the live TUI scenarios only: an installed
   OpenCode 2 CLI (`opencode`), tested with 2.1.3. The TUI scenarios drive it
