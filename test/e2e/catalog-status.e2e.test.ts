@@ -179,7 +179,12 @@ async function createHost(
     config: { project: false, content: JSON.stringify({ providers }) },
   });
   const location = { directory };
-  await activated(host, location);
+  try {
+    await activated(host, location);
+  } catch (error) {
+    await host.close().catch(() => {});
+    throw error;
+  }
   return { host, location };
 }
 

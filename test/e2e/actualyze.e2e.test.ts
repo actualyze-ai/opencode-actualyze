@@ -509,6 +509,29 @@ function gatedReload() {
       );
       return payload?.providers.find((entry) => entry.id === "actualyze");
     },
+    /** The ID of the scout instance that answers, read in process. */
+    async instanceID() {
+      return validateCatalogPayload(
+        await observed?.rpc(ModelScoutRpc).catalog({}),
+      )?.instanceID;
+    },
+    /**
+     * Release the reload and wait until it has finished: the config
+     * provider plugin, which runs after the gated plugin, publishes
+     * `provider.updated` once it has set up again.
+     */
+    async releaseAndSettle(): Promise<void> {
+      const releasedAt = Date.now();
+      release();
+      expect(
+        await eventually(
+          async () =>
+            providerUpdates.some((at) => at >= releasedAt) ? true : undefined,
+          10_000,
+        ),
+      ).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    },
   };
 }
 
@@ -548,7 +571,6 @@ describe("a reload of scout with a key connected while a later plugin loads", ()
     expect(authorizations).toContain(`Bearer ${RELOAD_ENV_KEY}`);
     await gate.reload(host!);
     const providerUpdates = gate.providerUpdates;
-    const release = gate.release;
 
     const connectedAt = Date.now();
     await host!.integration.connect.key({
@@ -567,7 +589,6 @@ describe("a reload of scout with a key connected while a later plugin loads", ()
     ).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(productionAuthorizations).not.toContain(`Bearer ${RELOAD_KEY}`);
-    release();
 
     // Reloading scout alone leaves the plugin list unchanged, so the host
     // publishes no `plugin.updated` and the replacing instance sends nothing.
@@ -577,7 +598,7 @@ describe("a reload of scout with a key connected while a later plugin loads", ()
       productionAuthorizations.filter(
         (value) => value === `Bearer ${RELOAD_KEY}`,
       ).length;
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await gate.releaseAndSettle();
     expect(withNewKey()).toBe(0);
 
     await gate.changePluginList(host!);
@@ -648,10 +669,11 @@ describe("a reload of scout that outlasts the plugin list rule", () => {
 
     // The reload ends with the plugin list unchanged, so the host publishes
     // no `plugin.updated` and the instance stays held.
-    gate.release();
-    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    await gate.releaseAndSettle();
     expect(sent()).toEqual(before);
     expect((await gate.record())?.held).toBe(true);
+    const heldInstance = await gate.instanceID();
+    expect(heldInstance).toBeDefined();
 
     await gate.changePluginList(host!);
     expect(
@@ -668,7 +690,9 @@ describe("a reload of scout that outlasts the plugin list rule", () => {
       ),
     ).toBe(true);
     expect(productionAuthorizations.length).toBe(before.production);
+    // The same instance lifted its hold; no new one replaced it.
     expect((await gate.record())?.held).toBe(false);
+    expect(await gate.instanceID()).toBe(heldInstance);
   }, 90_000);
 });
 
