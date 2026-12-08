@@ -124,7 +124,7 @@
     "lint-staged": "^17.7.0",
     "prettier": "^3.8.2",
     "solid-js": "1.9.17",
-    "tsup": "^8.5.1",
+    "tsup": "^9.0.0",
     "tuistory": "^0.10.0",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.58.1",
