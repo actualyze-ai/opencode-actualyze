@@ -1,0 +1,18 @@
+name: Dependency review
+
+on:
+  pull_request:
+  merge_group:
+
+permissions: {}
+
+concurrency:
+  group: dependency-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: dependency-review
+    uses: actualyze-ai/oss-workflows/.github/workflows/dependency-review.yml@9a9312da0904398522c8f9b26b166588afe6e1f1 # v1.1.1
+    permissions:
+      contents: read
