@@ -994,11 +994,11 @@ relative `{file:}` path resolves against the directory of the config file.
   or its absence. The API key, headers and connected key enter that hash
   only through an scrypt derivation. The stored data holds model IDs and
   metadata, never keys or headers. The plugin keeps the 128 most recent
-  entries. Entries saved by releases up to 3.1.0, which hashed those values
-  with plain SHA-256, are removed at the first start of a later release.
-  Their models then appear again once the plugin discovers each provider,
-  so a provider that cannot be reached at that point shows no discovered
-  models until it can.
+  entries. Later releases no longer read entries saved by releases up to
+  3.1.0, which hashed those values with plain SHA-256, and remove up to
+  1,600 of them at each start. Their models appear again once the plugin
+  discovers each provider, so a provider that cannot be reached at that
+  point shows no discovered models until it can.
 - **Startup.** A file-configured Actualyze entry (`"probe": "actualyze"`,
   a base URL and an `apiKey` in your configuration) gets its stored models
   during plugin setup, before OpenCode builds its catalog, and is discovered
