@@ -2,8 +2,10 @@
 
 ## Prerequisites
 
-- Node.js 24 or later. The embedded OpenCode host in the E2E lane uses
-  `await using`, which Node 22 cannot parse. `scripts/live-check.mjs` imports
+- Node.js 24.11 or a later 24.x release, or Node.js 26 or later. The embedded
+  OpenCode host in the E2E lane uses `await using`, which Node 22 cannot
+  parse. The build tool, tsup, supports neither Node.js 24 before 24.11 nor
+  Node.js 25. `scripts/live-check.mjs` imports
   a TypeScript source file directly, which Node 24 runs without a flag.
 - npm.
 - For the live harness and the live TUI scenarios only: an installed
