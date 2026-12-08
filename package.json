@@ -116,7 +116,7 @@
     "@opencode/theme": "2.0.26",
     "@opentui/core": "0.5.17",
     "@opentui/solid": "0.5.17",
-    "@types/node": "^25.0.3",
+    "@types/node": "^24.19.4",
     "@vitest/coverage-v8": "^4.0.16",
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
@@ -131,6 +131,6 @@
     "vitest": "^4.0.16"
   },
   "engines": {
-    "node": "^22.18.0 || >=24.0.0"
+    "node": ">=24.0.0"
   }
 }
