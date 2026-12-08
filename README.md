@@ -1084,6 +1084,46 @@ Nothing in your configuration needs to change. What changes:
   - `refresh` can answer `{ "accepted": false, "reason": "held" }`, and its
     output schema's `reason` enum includes `"held"`.
 
+## Support
+
+opencode-actualyze is maintained by Actualyze AI.
+
+| Topic                     | Support                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| Bugs and questions        | [GitHub issues](https://github.com/actualyze-ai/opencode-actualyze/issues)    |
+| Security reports          | Private vulnerability reporting, as described in [SECURITY.md](./SECURITY.md) |
+| Security fix targets      | Critical 3 days, High 30 days, Medium 60 days, Low 90 days                    |
+| Supported package version | The latest minor release                                                      |
+| Supported hosts           | OpenCode 2, tested against OpenCode 2.1.3                                     |
+
+CI runs every change against the OpenCode packages pinned in `package.json`,
+which the E2E tests embed as their host.
+
+## Verifying Releases
+
+Releases are built and published from this repository by GitHub Actions with
+npm trusted publishing, so each version carries a registry signature and a
+signed provenance attestation that names the workflow and commit that built
+it.
+
+To verify an installed version, install it into an empty project and run
+`npm audit signatures`.
+
+```bash
+mkdir verify-opencode-actualyze && cd verify-opencode-actualyze
+npm init -y >/dev/null
+npm install --ignore-scripts opencode-actualyze@<version>
+npm audit signatures
+```
+
+The output must report verified registry signatures and verified attestations
+for `opencode-actualyze`. To look at one version's provenance record directly,
+run this.
+
+```bash
+npm view opencode-actualyze@<version> dist.attestations
+```
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the architecture, the test lanes,

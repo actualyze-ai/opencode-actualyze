@@ -103,4 +103,4 @@ Do NOT publish manually. There is no rolling `latest` snapshot release.
 
 ## Commit Style
 
-Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`. Imperative summary, no trailing period.
+Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`, `build:` (dependencies and package metadata), `ci:` (workflows). Imperative summary, no trailing period. Dependabot titles its pull requests `build(deps):`, `build(deps-dev):` and `ci(deps):` (`.github/dependabot.yml`).
