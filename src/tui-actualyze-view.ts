@@ -1731,6 +1731,9 @@ async function enterKey(session: Session): Promise<void> {
   let saving: Promise<SaveOutcome>;
   {
     const key = entered.trim();
+    // The async frame outlives the save, so clearing the variable keeps the
+    // key from staying reachable while it waits.
+    // eslint-disable-next-line no-useless-assignment
     entered = undefined;
     if (key === "") {
       await show(session);

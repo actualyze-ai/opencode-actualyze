@@ -177,7 +177,7 @@ export function substitute(
       const resolved = path.isAbsolute(expanded)
         ? expanded
         : path.resolve(directory, expanded);
-      let content = "";
+      let content: string;
       try {
         content = readFileSync(resolved, "utf8").trim();
       } catch {
