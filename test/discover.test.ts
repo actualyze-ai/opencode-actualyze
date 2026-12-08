@@ -22,12 +22,11 @@ vi.mock("../src/probes/index", async () => {
 
 import {
   discoverProvider,
-  MAX_EFFORT_NAME_LENGTH,
-  MAX_EFFORTS,
   MAX_RETRY_DELAY_MS,
   retryAtFromHeaders,
   sanitizeProbeMeta,
 } from "../src/discover";
+import { MAX_EFFORT_NAME_LENGTH, MAX_EFFORTS } from "../src/probes/util";
 
 function listResponse(data: unknown, status = 200) {
   return {

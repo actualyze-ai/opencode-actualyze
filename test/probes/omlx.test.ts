@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { probeOmlx } from "../../src/probes/omlx";
+import { MAX_EFFORT_NAME_LENGTH, MAX_EFFORTS } from "../../src/probes/util";
+
+const TOO_LONG = "x".repeat(MAX_EFFORT_NAME_LENGTH + 1);
 
 describe("probeOmlx", () => {
   it("should extract metadata from oMLX status response", async () => {
@@ -424,6 +427,8 @@ describe("probeOmlx", () => {
     ["null", [null]],
     ["a number", [1]],
     ["an empty string", [""]],
+    ["over-long names", [TOO_LONG]],
+    ["on and over-long names", ["on", TOO_LONG]],
   ])(
     "falls back to reasoning_efforts when reasoning_levels holds only %s",
     async (_label, levels) => {
@@ -449,6 +454,32 @@ describe("probeOmlx", () => {
       expect(meta.efforts).toEqual(["xhigh"]);
     },
   );
+
+  it("returns at most the effort limit of levels, and on takes no slot", async () => {
+    const ladder = Array.from(
+      { length: MAX_EFFORTS + 2 },
+      (_, i) => `level-${i}`,
+    );
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "long-ladder",
+            loaded: true,
+            reasoning_levels: ["off", "on", ...ladder],
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    expect(result.models["long-ladder"].efforts).toEqual([
+      "off",
+      ...ladder.slice(0, MAX_EFFORTS - 1),
+    ]);
+  });
 
   it("maps thinking_default true to reasoning without efforts", async () => {
     // A server older than reasoning_levels reports only thinking_default.

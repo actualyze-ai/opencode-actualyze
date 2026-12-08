@@ -8,6 +8,7 @@ import {
   buildHeaders,
   probeFetchJson,
   EMPTY_RESULT,
+  effortNames,
   isFiniteNumber,
 } from "./util";
 
@@ -19,13 +20,15 @@ interface OmlxModelStatus {
   model_alias?: string | null;
   model_type?: string;
   /** Effort levels the chat template accepts (template detection; null when
-   * it reads no `reasoning_effort`). */
-  reasoning_efforts?: string[] | null;
+   * it reads no `reasoning_effort`). A list of strings; read with
+   * `effortNames`. */
+  reasoning_efforts?: unknown;
   /** The chat reasoning slider stops the server publishes for clients: the
    * effort ladder with `off` prepended when the model has a thinking toggle,
    * or `off`/`on` for toggle-only models. `on` is a chat UI stop that the
-   * server ignores as a `reasoning_effort` value. */
-  reasoning_levels?: string[] | null;
+   * server ignores as a `reasoning_effort` value. A list of strings; read
+   * with `effortNames`. */
+  reasoning_levels?: unknown;
   /** Whether the model thinks by default. */
   thinking_default?: boolean | null;
   max_context_window?: number | null;
@@ -36,17 +39,6 @@ interface OmlxModelStatus {
 /** Shape of the oMLX /v1/models/status response body. */
 interface OmlxStatusResponse {
   models: OmlxModelStatus[];
-}
-
-/** The non-empty strings of a reported list, in order and without repeats. */
-function reportedNames(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const names: string[] = [];
-  for (const item of value as unknown[]) {
-    if (typeof item === "string" && item.length > 0 && !names.includes(item))
-      names.push(item);
-  }
-  return names;
 }
 
 /**
@@ -102,11 +94,9 @@ export const probeOmlx: ProviderProbe = async (
       // level is a valid `reasoning_effort`: the server turns thinking off
       // for `off` and passes the others to the chat template. `on` is
       // dropped, because only oMLX's own chat UI acts on it.
-      const levels = reportedNames(entry.reasoning_levels).filter(
-        (level) => level !== "on",
-      );
+      const levels = effortNames(entry.reasoning_levels, ["on"]);
       const efforts =
-        levels.length > 0 ? levels : reportedNames(entry.reasoning_efforts);
+        levels.length > 0 ? levels : effortNames(entry.reasoning_efforts);
       if (efforts.length > 0) {
         meta.reasoning = true;
         meta.efforts = efforts;

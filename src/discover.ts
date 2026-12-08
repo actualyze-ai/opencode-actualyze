@@ -16,7 +16,12 @@ import type {
   ProbeModelCost,
   ProbeModelMeta,
 } from "./probes/index";
-import { buildHeaders, fetchOutcome, readJsonOutcome } from "./probes/util";
+import {
+  buildHeaders,
+  effortNames,
+  fetchOutcome,
+  readJsonOutcome,
+} from "./probes/util";
 import { extractModelOwner, formatModelName } from "./format";
 import {
   findModelsDevMatch,
@@ -55,10 +60,6 @@ export const UNKNOWN_OUTPUT_LIMIT = 0;
 const LIST_TIMEOUT_MS = 10_000;
 
 export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
-/** At most this many probe-reported effort names become variants. */
-export const MAX_EFFORTS = 16;
-/** Longer probe-reported effort names are dropped. */
-export const MAX_EFFORT_NAME_LENGTH = 64;
 /**
  * The known effort levels, plus any level a server probe reports (e.g.
  * oMLX's `xhigh`); unknown strings pass through to `settings.reasoningEffort`.
@@ -332,23 +333,9 @@ export function sanitizeProbeMeta(value: unknown): ProbeModelMeta | undefined {
       reported.includes(modality),
     );
   }
-  if (Array.isArray(value.efforts)) {
-    // Each name becomes a variant ID, so keep distinct, short names, and a
-    // bounded number of them. A malformed entry never drops the rest.
-    const reported: unknown[] = value.efforts;
-    const efforts: string[] = [];
-    for (const effort of reported) {
-      const name = nonEmptyString(effort);
-      if (
-        name !== undefined &&
-        name.length <= MAX_EFFORT_NAME_LENGTH &&
-        !efforts.includes(name)
-      )
-        efforts.push(name);
-      if (efforts.length === MAX_EFFORTS) break;
-    }
-    if (efforts.length > 0) meta.efforts = efforts;
-  }
+  // A malformed entry never drops the rest.
+  const efforts = effortNames(value.efforts);
+  if (efforts.length > 0) meta.efforts = efforts;
   const cost = sanitizeCost(value.cost);
   if (cost) meta.cost = cost;
   return meta;
