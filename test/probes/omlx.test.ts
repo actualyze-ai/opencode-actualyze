@@ -254,6 +254,25 @@ describe("probeOmlx", () => {
     ]);
   });
 
+  it("returns a __proto__ key as an ordinary own entry", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () =>
+        JSON.parse(
+          '{"models":[{"id":"__proto__","loaded":true,"max_context_window":4096},' +
+            '{"id":"repo/model","model_alias":"constructor","loaded":false}]}',
+        ) as unknown,
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    expect(Object.entries(result.models)).toEqual([
+      ["__proto__", { loaded: true, context: 4096 }],
+      ["constructor", { loaded: false }],
+    ]);
+    expect(Object.getPrototypeOf(result.models)).toBe(Object.prototype);
+  });
+
   it("maps reasoning_efforts to reasoning and the exact effort set when levels are absent", async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
@@ -325,7 +344,8 @@ describe("probeOmlx", () => {
     expect(meta.efforts).toEqual(["off", "low", "medium", "xhigh"]);
   });
 
-  it("maps toggle-only reasoning_levels to reasoning and the off/on stops", async () => {
+  it("maps toggle-only reasoning_levels to reasoning and the off stop alone", async () => {
+    // `on` is a chat UI stop the server ignores as a reasoning_effort value.
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -346,10 +366,92 @@ describe("probeOmlx", () => {
 
     const meta = result.models["toggle-model"];
     expect(meta.reasoning).toBe(true);
-    expect(meta.efforts).toEqual(["off", "on"]);
+    expect(meta.efforts).toEqual(["off"]);
   });
 
+  it("drops the on stop from reasoning_levels but keeps it in reasoning_efforts", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "only-on",
+            loaded: true,
+            reasoning_levels: ["on"],
+            reasoning_efforts: ["on", "high"],
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    const meta = result.models["only-on"];
+    expect(meta.reasoning).toBe(true);
+    expect(meta.efforts).toEqual(["on", "high"]);
+  });
+
+  it("keeps the non-empty string levels once each, in reported order", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "messy-levels",
+            loaded: true,
+            reasoning_levels: ["off", "low", "", null, 3, "low", "high", "off"],
+          },
+          {
+            id: "messy-efforts",
+            loaded: true,
+            reasoning_efforts: ["high", {}, "low", "high", ""],
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    expect(result.models["messy-levels"].efforts).toEqual([
+      "off",
+      "low",
+      "high",
+    ]);
+    expect(result.models["messy-efforts"].efforts).toEqual(["high", "low"]);
+  });
+
+  it.each([
+    ["null", [null]],
+    ["a number", [1]],
+    ["an empty string", [""]],
+  ])(
+    "falls back to reasoning_efforts when reasoning_levels holds only %s",
+    async (_label, levels) => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          models: [
+            {
+              id: "fallback-model",
+              loaded: true,
+              reasoning_levels: levels,
+              reasoning_efforts: ["xhigh"],
+              thinking_default: false,
+            },
+          ],
+        }),
+      });
+
+      const result = await probeOmlx("http://localhost:8000");
+
+      const meta = result.models["fallback-model"];
+      expect(meta.reasoning).toBe(true);
+      expect(meta.efforts).toEqual(["xhigh"]);
+    },
+  );
+
   it("maps thinking_default true to reasoning without efforts", async () => {
+    // A server older than reasoning_levels reports only thinking_default.
     mockFetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -359,7 +461,6 @@ describe("probeOmlx", () => {
             loaded: true,
             model_type: "llm",
             reasoning_efforts: null,
-            reasoning_levels: [],
             thinking_default: true,
           },
         ],
@@ -371,6 +472,37 @@ describe("probeOmlx", () => {
     const meta = result.models["thinking-model"];
     expect(meta.reasoning).toBe(true);
     expect(meta.efforts).toBeUndefined();
+  });
+
+  it("uses thinking_default when neither list has a valid entry", async () => {
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        models: [
+          {
+            id: "thinks",
+            loaded: true,
+            reasoning_levels: ["", null],
+            reasoning_efforts: [7],
+            thinking_default: true,
+          },
+          {
+            id: "does-not-think",
+            loaded: true,
+            reasoning_levels: ["on"],
+            reasoning_efforts: [""],
+            thinking_default: false,
+          },
+        ],
+      }),
+    });
+
+    const result = await probeOmlx("http://localhost:8000");
+
+    expect(result.models["thinks"].reasoning).toBe(true);
+    expect(result.models["thinks"].efforts).toBeUndefined();
+    expect(result.models["does-not-think"].reasoning).toBeUndefined();
+    expect(result.models["does-not-think"].efforts).toBeUndefined();
   });
 
   it("leaves reasoning undefined when no reasoning field is reported", async () => {

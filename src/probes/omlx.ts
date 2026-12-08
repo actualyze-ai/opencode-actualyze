@@ -23,7 +23,8 @@ interface OmlxModelStatus {
   reasoning_efforts?: string[] | null;
   /** The chat reasoning slider stops the server publishes for clients: the
    * effort ladder with `off` prepended when the model has a thinking toggle,
-   * or `off`/`on` for toggle-only models. */
+   * or `off`/`on` for toggle-only models. `on` is a chat UI stop that the
+   * server ignores as a `reasoning_effort` value. */
   reasoning_levels?: string[] | null;
   /** Whether the model thinks by default. */
   thinking_default?: boolean | null;
@@ -37,11 +38,15 @@ interface OmlxStatusResponse {
   models: OmlxModelStatus[];
 }
 
-/** A copied array when it holds at least one entry, else undefined. */
-function nonEmptyArray(
-  value: string[] | null | undefined,
-): string[] | undefined {
-  return Array.isArray(value) && value.length > 0 ? [...value] : undefined;
+/** The non-empty strings of a reported list, in order and without repeats. */
+function reportedNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const names: string[] = [];
+  for (const item of value as unknown[]) {
+    if (typeof item === "string" && item.length > 0 && !names.includes(item))
+      names.push(item);
+  }
+  return names;
 }
 
 /**
@@ -61,7 +66,9 @@ export const probeOmlx: ProviderProbe = async (
       { headers },
     );
     if (!data) return EMPTY_RESULT;
-    const models: Record<string, ProbeModelMeta> = {};
+    // A Map, turned into an object at the end, keeps a key such as
+    // `__proto__` as an ordinary entry.
+    const models = new Map<string, ProbeModelMeta>();
 
     for (const entry of data.models ?? []) {
       const meta: ProbeModelMeta = {
@@ -89,32 +96,38 @@ export const probeOmlx: ProviderProbe = async (
       // Positive reasoning evidence only: `reasoning` stays undefined when
       // the server reports nothing, so it never claims what is unknown.
       // `reasoning_levels` is the server's published stop list (the effort
-      // ladder plus the off/on toggle stops), so it is authoritative and
-      // emitted verbatim; `reasoning_efforts` is template detection that
-      // misses effort support the server injects via family patches, so it
-      // is only the fallback.
-      const levels = nonEmptyArray(entry.reasoning_levels);
-      const efforts = nonEmptyArray(entry.reasoning_efforts);
-      if (levels) {
-        meta.reasoning = true;
-        meta.efforts = levels;
-      } else if (efforts) {
+      // ladder plus the off/on toggle stops), so it wins. `reasoning_efforts`
+      // is template detection that misses effort support the server injects
+      // via family patches, so it is only the fallback. Every remaining
+      // level is a valid `reasoning_effort`: the server turns thinking off
+      // for `off` and passes the others to the chat template. `on` is
+      // dropped, because only oMLX's own chat UI acts on it.
+      const levels = reportedNames(entry.reasoning_levels).filter(
+        (level) => level !== "on",
+      );
+      const efforts =
+        levels.length > 0 ? levels : reportedNames(entry.reasoning_efforts);
+      if (efforts.length > 0) {
         meta.reasoning = true;
         meta.efforts = efforts;
       } else if (entry.thinking_default === true) {
+        // A server that publishes neither list still says the model thinks.
+        // Discovery then emits its default effort variants.
         meta.reasoning = true;
       }
 
       // Servers that serve API aliases list the alias as the served ID and
       // the repo name here; discovery joins probe metas against served IDs,
-      // so key by the alias exactly when the server reports one.
+      // so key by the alias exactly when the server reports one. oMLX
+      // rejects an alias that equals another alias or a model's ID, so two
+      // entries never share a key.
       const alias = entry.model_alias;
       const key =
         typeof alias === "string" && alias.length > 0 ? alias : entry.id;
-      models[key] = meta;
+      models.set(key, meta);
     }
 
-    return { models };
+    return { models: Object.fromEntries(models) };
   } catch {
     // Probe failed; degrade silently (never write to stdout/stderr).
     return EMPTY_RESULT;
