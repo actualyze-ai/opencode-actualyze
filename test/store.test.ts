@@ -118,31 +118,31 @@ describe("targetKeys", () => {
 
 describe("fingerprint", () => {
   it("returns 64 lowercase hex characters", () => {
-    expect(fingerprint("api-key", "sk-live-123")).toMatch(HEX_64);
+    expect(fingerprint("settings", "sk-live-123")).toMatch(HEX_64);
   });
 
   it("returns the same value for the same domain and value on every call", () => {
-    const first = fingerprint("api-key", "sk-repeat");
-    expect(fingerprint("api-key", "sk-repeat")).toBe(first);
-    expect(fingerprint("api-key", "sk-repeat")).toBe(first);
+    const first = fingerprint("settings", "sk-repeat");
+    expect(fingerprint("settings", "sk-repeat")).toBe(first);
+    expect(fingerprint("settings", "sk-repeat")).toBe(first);
   });
 
   it("separates domains for the same value", () => {
-    expect(fingerprint("api-key", "shared")).not.toBe(
+    expect(fingerprint("settings", "shared")).not.toBe(
       fingerprint("headers", "shared"),
     );
   });
 
   it("separates values in the same domain", () => {
-    expect(fingerprint("api-key", "sk-a")).not.toBe(
-      fingerprint("api-key", "sk-b"),
+    expect(fingerprint("settings", "sk-a")).not.toBe(
+      fingerprint("settings", "sk-b"),
     );
   });
 
   it("never contains the value", () => {
     // A value made only of hex characters could otherwise appear verbatim.
     const value = "abcdef0123";
-    expect(fingerprint("api-key", value)).not.toContain(value);
+    expect(fingerprint("settings", value)).not.toContain(value);
   });
 });
 

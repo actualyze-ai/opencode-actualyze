@@ -143,32 +143,51 @@ function sha256(parts: readonly string[]): string {
 }
 
 /**
- * scrypt cost for secret fingerprints: 16 MiB and tens of milliseconds per
- * value, so a stored fingerprint of a short or guessable key is expensive
- * to test guesses against.
+ * The scrypt cost of a secret fingerprint is 16 MiB and tens of
+ * milliseconds per value. That makes testing guesses against a stored
+ * fingerprint of a short or guessable key expensive.
  */
 const SCRYPT_OPTIONS = { N: 2 ** 14, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const FINGERPRINT_CACHE_LIMIT = 256;
-const fingerprints = new Map<string, string>();
+const FINGERPRINTS_SYMBOL = Symbol.for(
+  "opencode-actualyze/secret-fingerprints/v1",
+);
+
+/** What a fingerprint covers. Each kind derives with its own salt. */
+export type FingerprintKind = "settings" | "headers" | "connection";
+
+type FingerprintHolder = { [FINGERPRINTS_SYMBOL]?: Map<string, string> };
+
+/**
+ * Derived fingerprints, shared by every location in the process like the
+ * discovery store, so each secret costs one derivation per process. Values
+ * the process has dropped leave the cache once it reaches its limit.
+ */
+function fingerprintCache(): Map<string, string> {
+  const holder = globalThis as FingerprintHolder;
+  holder[FINGERPRINTS_SYMBOL] ??= new Map();
+  return holder[FINGERPRINTS_SYMBOL];
+}
 
 /**
  * Fingerprint of a secret value, derived with scrypt and never reversible
  * to the value. It is deterministic, because stored bindings are found
- * again by it after a restart, and cached per process, because the model
- * transform computes it synchronously.
+ * again by it after a restart. It is cached, because the model transform
+ * computes it synchronously.
  */
-export function fingerprint(domain: string, value: string): string {
-  const cacheKey = `${domain.length}:${domain}:${value}`;
-  const cached = fingerprints.get(cacheKey);
+export function fingerprint(kind: FingerprintKind, value: string): string {
+  const cache = fingerprintCache();
+  const cacheKey = `${kind}\n${value}`;
+  const cached = cache.get(cacheKey);
   if (cached !== undefined) return cached;
   const derived = scryptSync(
     value,
-    `opencode-actualyze:${domain}`,
+    `opencode-actualyze:${kind}`,
     32,
     SCRYPT_OPTIONS,
   ).toString("hex");
-  if (fingerprints.size >= FINGERPRINT_CACHE_LIMIT) fingerprints.clear();
-  fingerprints.set(cacheKey, derived);
+  if (cache.size >= FINGERPRINT_CACHE_LIMIT) cache.clear();
+  cache.set(cacheKey, derived);
   return derived;
 }
 
@@ -207,7 +226,7 @@ export function targetKeys(identity: TargetIdentity): TargetKeys {
     identity.baseURL,
     identity.apiKey === undefined
       ? ""
-      : fingerprint("api-key", identity.apiKey),
+      : fingerprint("settings", identity.apiKey),
     headersFingerprint(identity.headers),
   ]);
   return {
