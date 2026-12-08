@@ -12,6 +12,7 @@ import {
   DEFAULT_STARTUP_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
   loadPersisted,
+  PERSISTED_VERSION,
   readOptions,
   readPersisted,
   REPLACEMENT_WAIT_MS,
@@ -1739,7 +1740,8 @@ describe("persistence", () => {
 
   it.each([
     ["a mismatched storage key", `${STORAGE_PREFIX}${"c".repeat(64)}`, {}],
-    ["an unknown version", undefined, { version: 2 }],
+    ["the previous version", undefined, { version: 1 }],
+    ["a future version", undefined, { version: PERSISTED_VERSION + 1 }],
     ["a raw credential", undefined, { credential: "sk-live-123" }],
     [
       "a malformed inventory",
@@ -1777,5 +1779,31 @@ describe("persistence", () => {
     );
     expect(store.served(binding.key)).toBeDefined();
     expect(removed).toEqual([`${STORAGE_PREFIX}junk`]);
+  });
+
+  it("removes and does not seed a complete binding written in the previous format", async () => {
+    // A version-1 entry as an earlier release wrote it: well formed in
+    // every field except the format version.
+    const previous = { ...binding, key: "d".repeat(64) };
+    const removed: string[] = [];
+    const store = createStore();
+    await loadPersisted(
+      {
+        scan: async () => ({
+          entries: [
+            {
+              key: `${STORAGE_PREFIX}${previous.key}`,
+              value: { ...toPersisted(previous), version: 1 },
+            },
+          ],
+        }),
+        remove: async (key) => {
+          removed.push(key);
+        },
+      },
+      store,
+    );
+    expect(store.served(previous.key)).toBeUndefined();
+    expect(removed).toEqual([`${STORAGE_PREFIX}${previous.key}`]);
   });
 });

@@ -3,6 +3,7 @@ import type { DiscoveryResult, ProviderInventory } from "../src/discover";
 import {
   createStore,
   credentialKeys,
+  fingerprint,
   MIN_REFRESH_INTERVAL_MS,
   sharedStore,
   STORE_SYMBOL,
@@ -20,6 +21,8 @@ const identity: TargetIdentity = {
   apiKey: "key-a",
   headers: { "X-Team": "a" },
 };
+
+const HEX_64 = /^[0-9a-f]{64}$/;
 
 function inventory(ids: string[]): ProviderInventory {
   return {
@@ -104,6 +107,43 @@ describe("targetKeys", () => {
   it("never contains the API key", () => {
     expect(JSON.stringify(base)).not.toContain("key-a");
   });
+
+  it("derives 64-character hex keys that are stable for an identical identity", () => {
+    const again = targetKeys({ ...identity, headers: { ...identity.headers } });
+    expect(again).toEqual(base);
+    expect(base.key).toMatch(HEX_64);
+    expect(base.endpointKey).toMatch(HEX_64);
+  });
+});
+
+describe("fingerprint", () => {
+  it("returns 64 lowercase hex characters", () => {
+    expect(fingerprint("api-key", "sk-live-123")).toMatch(HEX_64);
+  });
+
+  it("returns the same value for the same domain and value on every call", () => {
+    const first = fingerprint("api-key", "sk-repeat");
+    expect(fingerprint("api-key", "sk-repeat")).toBe(first);
+    expect(fingerprint("api-key", "sk-repeat")).toBe(first);
+  });
+
+  it("separates domains for the same value", () => {
+    expect(fingerprint("api-key", "shared")).not.toBe(
+      fingerprint("headers", "shared"),
+    );
+  });
+
+  it("separates values in the same domain", () => {
+    expect(fingerprint("api-key", "sk-a")).not.toBe(
+      fingerprint("api-key", "sk-b"),
+    );
+  });
+
+  it("never contains the value", () => {
+    // A value made only of hex characters could otherwise appear verbatim.
+    const value = "abcdef0123";
+    expect(fingerprint("api-key", value)).not.toContain(value);
+  });
 });
 
 describe("credentialKeys", () => {
@@ -120,6 +160,12 @@ describe("credentialKeys", () => {
       (credential) => credentialKeys(base, credential).key,
     );
     expect(new Set([...keys, base.key]).size).toBe(4);
+  });
+
+  it("derives a stable 64-character hex key for each credential", () => {
+    const key = credentialKeys(base, accountA).key;
+    expect(key).toMatch(HEX_64);
+    expect(credentialKeys(base, accountA).key).toBe(key);
   });
 
   it("keeps the endpoint key the synchronous transform compares against", () => {

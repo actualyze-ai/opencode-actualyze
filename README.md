@@ -991,8 +991,12 @@ relative `{file:}` path resolves against the directory of the config file.
   plugin storage, keyed by a hash of the provider ID, normalized base URL,
   probe selection, API key, and headers. Unless discovery used
   `settings.apiKey`, the key also covers the connected key the plugin used,
-  or its absence. The stored data holds model IDs and metadata, never keys
-  or headers. The plugin keeps the 128 most recent entries.
+  or its absence. The API key, headers and connected key enter that hash
+  only through an scrypt derivation. The stored data holds model IDs and
+  metadata, never keys or headers. The plugin keeps the 128 most recent
+  entries. Entries from releases up to 3.1.0, which hashed those values with
+  plain SHA-256, are removed at the first start of a later release, and each
+  of their providers is discovered once more.
 - **Startup.** A file-configured Actualyze entry (`"probe": "actualyze"`,
   a base URL and an `apiKey` in your configuration) gets its stored models
   during plugin setup, before OpenCode builds its catalog, and is discovered

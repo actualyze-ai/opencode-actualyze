@@ -331,9 +331,16 @@ function toFailure(failure: ProviderFailure): ProviderFailure {
 
 // ── Persistence ─────────────────────────────────────────────────────────
 
-/** A binding as stored: hashes and the inventory only, never secrets. */
+/**
+ * A binding as stored: hashes and the inventory only, never secrets.
+ * Version 2 keys and credential fingerprints derive secrets with scrypt.
+ * Version 1 entries used plain SHA-256 and are discarded and removed on
+ * load, so their providers are discovered again.
+ */
+export const PERSISTED_VERSION = 2;
+
 export interface PersistedBinding {
-  readonly version: 1;
+  readonly version: typeof PERSISTED_VERSION;
   readonly key: string;
   readonly endpointKey: string;
   readonly providerID: string;
@@ -343,7 +350,7 @@ export interface PersistedBinding {
 
 export function toPersisted(binding: Binding): PersistedBinding {
   return {
-    version: 1,
+    version: PERSISTED_VERSION,
     key: binding.key,
     endpointKey: binding.endpointKey,
     providerID: binding.providerID,
@@ -436,7 +443,7 @@ export function readPersisted(
 ): Binding | undefined {
   if (
     !isRecord(value) ||
-    value.version !== 1 ||
+    value.version !== PERSISTED_VERSION ||
     typeof value.key !== "string" ||
     !HEX_KEY.test(value.key) ||
     storageKey !== `${STORAGE_PREFIX}${value.key}` ||

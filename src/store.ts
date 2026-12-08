@@ -17,7 +17,7 @@
  * is a defensive path, because a store key already encodes the one
  * credential fingerprint its jobs and bindings may carry.
  */
-import { createHash } from "node:crypto";
+import { createHash, scryptSync } from "node:crypto";
 import type { ModelListAttempt, ProviderFailure } from "./catalog-evidence";
 import type { DiscoveryResult, ProviderInventory } from "./discover";
 
@@ -142,9 +142,34 @@ function sha256(parts: readonly string[]): string {
   return hash.digest("hex");
 }
 
-/** Fingerprint of a secret value; never reversible to the value. */
+/**
+ * scrypt cost for secret fingerprints: 16 MiB and tens of milliseconds per
+ * value, so a stored fingerprint of a short or guessable key is expensive
+ * to test guesses against.
+ */
+const SCRYPT_OPTIONS = { N: 2 ** 14, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const FINGERPRINT_CACHE_LIMIT = 256;
+const fingerprints = new Map<string, string>();
+
+/**
+ * Fingerprint of a secret value, derived with scrypt and never reversible
+ * to the value. It is deterministic, because stored bindings are found
+ * again by it after a restart, and cached per process, because the model
+ * transform computes it synchronously.
+ */
 export function fingerprint(domain: string, value: string): string {
-  return sha256(["opencode-actualyze", domain, value]);
+  const cacheKey = `${domain.length}:${domain}:${value}`;
+  const cached = fingerprints.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const derived = scryptSync(
+    value,
+    `opencode-actualyze:${domain}`,
+    32,
+    SCRYPT_OPTIONS,
+  ).toString("hex");
+  if (fingerprints.size >= FINGERPRINT_CACHE_LIMIT) fingerprints.clear();
+  fingerprints.set(cacheKey, derived);
+  return derived;
 }
 
 export interface TargetIdentity {
