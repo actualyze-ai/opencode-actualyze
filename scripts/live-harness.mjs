@@ -59,7 +59,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -106,6 +106,32 @@ const HOST = "127.0.0.1";
 const SERVER_PORT = Number(process.env.SCOUT_HARNESS_PORT ?? 47931);
 const MOCK_PORT = Number(process.env.SCOUT_HARNESS_MOCK_PORT ?? 47932);
 const REFUSED_PORT = Number(process.env.SCOUT_HARNESS_REFUSED_PORT ?? 47933);
+
+/**
+ * Create the scratch root as a private directory, or check an existing one.
+ * The root sits at a fixed path in a shared temporary directory so that
+ * separate script runs find the state file, so another user could create it
+ * first: a root that is a symbolic link, not a directory, or owned by
+ * another user is refused, and an owned one is narrowed to mode 0o700.
+ */
+export async function ensurePrivateRoot() {
+  await mkdir(path.dirname(HARNESS), { recursive: true });
+  try {
+    await mkdir(HARNESS, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+  const stats = await lstat(HARNESS);
+  if (!stats.isDirectory())
+    throw new Error(
+      `${HARNESS} is not a directory; remove it or set SCOUT_HARNESS_DIR`,
+    );
+  if (typeof process.getuid === "function" && stats.uid !== process.getuid())
+    throw new Error(
+      `${HARNESS} belongs to another user; remove it or set SCOUT_HARNESS_DIR`,
+    );
+  if ((stats.mode & 0o077) !== 0) await chmod(HARNESS, 0o700);
+}
 
 /** Every synthetic Actualyze key starts with this; real keys start with `aai_pat_`. */
 export const MOCK_KEY_PREFIX = "aai_pat_mock_";
@@ -696,6 +722,12 @@ export async function startHarness({
     }
   }
 
+  try {
+    await ensurePrivateRoot();
+  } catch (error) {
+    log(error.message);
+    return false;
+  }
   await rm(LOGS, { recursive: true, force: true });
   if (fresh) {
     for (const directory of Object.values(XDG))
@@ -704,10 +736,14 @@ export async function startHarness({
   for (const directory of [...Object.values(XDG), LOGS, PROJECT]) {
     await mkdir(directory, { recursive: true, mode: 0o700 });
   }
-  await mkdir(path.join(PROJECT, ".opencode"), { recursive: true });
+  await mkdir(path.join(PROJECT, ".opencode"), {
+    recursive: true,
+    mode: 0o700,
+  });
   await writeFile(
     path.join(PROJECT, ".opencode", "opencode.json"),
     `${JSON.stringify(harnessConfig(actualyze, { mockProbe, actualyzeProbe }), null, 2)}\n`,
+    { mode: 0o600 },
   );
 
   const password = randomBytes(24).toString("hex");

@@ -109,7 +109,7 @@ together with a key file.
 
 | Variable                     | Purpose                                                                                                                                                                                        |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SCOUT_HARNESS_DIR`          | Scratch tree. Defaults to `opencode-actualyze-harness` under the OS temp directory.                                                                                                            |
+| `SCOUT_HARNESS_DIR`          | Scratch tree. Defaults to `opencode-actualyze-harness` under the OS temp directory. The harness keeps it at mode 0700 and refuses one that is not a directory or belongs to another user.      |
 | `ACTUALYZE_API_KEY_FILE`     | File holding an inference-scoped Actualyze key. Without it, the checks expect the built-in `actualyze` provider to be hidden. With either Actualyze option, it must hold a synthetic mock key. |
 | `ACTUALYZE_BASE_URL`         | Optional Actualyze endpoint, for example `http://localhost:3001/openai/v1`. Defaults to the built-in production endpoint. Not allowed with either Actualyze option.                            |
 | `OPENCODE_BIN`               | The `opencode` executable. Defaults to the first `opencode` on `PATH`.                                                                                                                         |

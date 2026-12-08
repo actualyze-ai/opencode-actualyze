@@ -79,6 +79,7 @@ import {
   XDG,
   api,
   connectMockKey,
+  ensurePrivateRoot,
   envArgv,
   importMockKey,
   isolatedEnv,
@@ -1010,6 +1011,7 @@ function stepLabel(step) {
 
 /** The TUI settings for a run: a fixed theme mode and no startup extras. */
 async function writeCliConfig(theme) {
+  await ensurePrivateRoot();
   await mkdir(path.dirname(CLI_CONFIG), { recursive: true, mode: 0o700 });
   await writeFile(
     CLI_CONFIG,
@@ -1024,6 +1026,7 @@ async function writeCliConfig(theme) {
       null,
       2,
     )}\n`,
+    { mode: 0o600 },
   );
 }
 
