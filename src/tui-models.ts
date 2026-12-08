@@ -135,17 +135,10 @@ export interface PriceTier {
  * states anything.
  */
 export type Certainty =
-  | "confirmed"
-  | "assumed"
-  | "inferred"
-  | "unsupported"
-  | "not-reported";
+  "confirmed" | "assumed" | "inferred" | "unsupported" | "not-reported";
 
 export type CapabilityName =
-  | "tools"
-  | "reasoning"
-  | "temperature"
-  | InputModality;
+  "tools" | "reasoning" | "temperature" | InputModality;
 
 export interface ModelCertainty {
   readonly capabilities: Readonly<Record<CapabilityName, Certainty>>;
@@ -540,8 +533,7 @@ export function toModelRow(
     field: ModelScalarField,
     result: Reconciled<T>,
   ): T | undefined => {
-    if (result.evidence)
-      provenance[field] = result.evidence as ScalarEvidence<string | number>;
+    if (result.evidence) provenance[field] = result.evidence;
     return result.value;
   };
 

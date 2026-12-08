@@ -453,9 +453,7 @@ describe("validateCatalogPayload v5 fields", () => {
       { builtIn: { actualyze: "managed", other: "managed" } },
     ],
   ])("rejects %s", (_label, change) => {
-    expect(
-      validateCatalogPayload({ ...payload(), ...change } as unknown),
-    ).toBeUndefined();
+    expect(validateCatalogPayload({ ...payload(), ...change })).toBeUndefined();
   });
 
   it("accepts a foreign built-in provider", () => {

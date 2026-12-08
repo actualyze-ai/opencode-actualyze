@@ -7,9 +7,9 @@ const { reconcilerMock, coreMock } = vi.hoisted(() => ({
   reconcilerMock: () => ({
     createElement: (tag: string) => ({
       tag,
-      props: {} as Record<string, unknown>,
+      props: {},
       children: [] as unknown[],
-      content: undefined as unknown,
+      content: undefined,
     }),
     setProp: (
       node: { props: Record<string, unknown> },
@@ -234,9 +234,7 @@ function record(
 
 function payload(
   provider:
-    | CatalogProviderRecord
-    | readonly CatalogProviderRecord[]
-    | undefined,
+    CatalogProviderRecord | readonly CatalogProviderRecord[] | undefined,
   builtIn: "managed" | "foreign" = "managed",
 ): CatalogPayload {
   return {
@@ -368,7 +366,7 @@ function harness(initial: State = NO_KEY) {
     readonly [object, (fn: (draft: object) => void) => void]
   >();
   const context = {
-    location: PROJECT as { directory: string },
+    location: PROJECT,
     data: {
       // The browser's own `model.updated` subscription is not a fact event.
       on: vi.fn((type: string, handler: (event: unknown) => void) => {

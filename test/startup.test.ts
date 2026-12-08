@@ -434,13 +434,11 @@ describe("startupDiscovery", () => {
   it("changes nothing on a failed or thrown discovery, and skips the request when the budget is 0", async () => {
     const store = createStore();
     const state = createTransformState();
-    const failing = vi.fn(
-      async (): Promise<DiscoveryResult> => ({
-        ok: false,
-        failure: "unreachable",
-        modelListAttempt: "unreachable",
-      }),
-    );
+    const failing = vi.fn(async (): Promise<DiscoveryResult> => ({
+      ok: false,
+      failure: "unreachable",
+      modelListAttempt: "unreachable",
+    }));
     expect(
       await startupDiscovery({
         entries: [entry],
@@ -482,13 +480,11 @@ describe("startupDiscovery", () => {
   it("goes through the store's job path: a failed start is recorded and an immediate second start is throttled without a request", async () => {
     const store = createStore();
     const state = createTransformState();
-    const failing = vi.fn(
-      async (): Promise<DiscoveryResult> => ({
-        ok: false,
-        failure: "unreachable",
-        modelListAttempt: "unreachable",
-      }),
-    );
+    const failing = vi.fn(async (): Promise<DiscoveryResult> => ({
+      ok: false,
+      failure: "unreachable",
+      modelListAttempt: "unreachable",
+    }));
     await startupDiscovery({
       entries: [entry],
       store,

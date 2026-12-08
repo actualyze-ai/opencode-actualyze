@@ -305,7 +305,7 @@ describe("readBody / readJson — bounded body reads", () => {
         text: () => new Promise<string>(() => {}),
         body: { cancel: () => Promise.resolve() },
       } as unknown as Response;
-    }) as unknown as typeof fetch;
+    });
 
     try {
       const res = await probeFetch("http://x/models", { timeoutMs: 1000 });
@@ -339,7 +339,7 @@ describe("readBody / readJson — bounded body reads", () => {
         json: () => body,
         body: { cancel: () => Promise.resolve() },
       } as unknown as Response;
-    }) as unknown as typeof fetch;
+    });
 
     try {
       const outcome = await fetchOutcome("http://x/models", { timeoutMs: 20 });
