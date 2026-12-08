@@ -125,7 +125,7 @@
     "prettier": "^3.8.2",
     "solid-js": "1.9.17",
     "tsup": "^9.0.0",
-    "tuistory": "^0.10.0",
+    "tuistory": "^0.12.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.58.1",
     "vitest": "^5.1.2"
