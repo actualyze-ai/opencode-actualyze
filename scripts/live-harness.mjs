@@ -65,6 +65,7 @@ import {
   mkdir,
   open,
   readFile,
+  readlink,
   rename,
   rm,
 } from "node:fs/promises";
@@ -120,45 +121,103 @@ const ROOT_ADVICE =
 const PARENT_ADVICE =
   "Point SCOUT_HARNESS_DIR at a directory under one you own.";
 
+/** Symbolic links `resolveTrustedDirectory` follows before it gives up. */
+const MAX_LINKS = 40;
+
+/** True when `stats` belongs to the current user or to root. */
+function ownedByUserOrRoot(stats) {
+  return (
+    typeof process.getuid !== "function" ||
+    stats.uid === process.getuid() ||
+    stats.uid === 0
+  );
+}
+
+/**
+ * Resolve `target` to its real path the way realpath does, from the file
+ * system root down, and check every entry on the way with `lstat`. Resolves
+ * undefined when an entry is missing.
+ *
+ * Another user who controls any directory on the path could rename the
+ * entry below it away and put their own in its place after the check. So
+ * every directory must belong to the current user or to root and be
+ * writable by group or others only with the sticky bit set, as the system
+ * temporary directory is. A symbolic link is followed only when it belongs
+ * to the current user or to root. Its target is resolved against the
+ * directory that holds it and walked the same way.
+ */
+async function resolveTrustedDirectory(target) {
+  const root = path.parse(target).root;
+  let resolved = root;
+  let pending = target.slice(root.length).split(path.sep);
+  let links = 0;
+  let stats = await lstat(root);
+  for (;;) {
+    if (!stats.isDirectory())
+      throw new Error(`${resolved} is not a directory. ${PARENT_ADVICE}`);
+    if (!ownedByUserOrRoot(stats))
+      throw new Error(`${resolved} belongs to another user. ${PARENT_ADVICE}`);
+    if ((stats.mode & 0o022) !== 0 && (stats.mode & 0o1000) === 0)
+      throw new Error(
+        `${resolved} is writable by other users without the sticky bit (mode ${(stats.mode & 0o7777).toString(8)}). ${PARENT_ADVICE}`,
+      );
+
+    let name = pending.shift();
+    while (name === "" || name === ".") name = pending.shift();
+    if (name === undefined) return resolved;
+    if (name === "..") {
+      // `resolved` is a real path, so its parent was checked on the way down.
+      resolved = path.dirname(resolved);
+      stats = await lstat(resolved);
+      continue;
+    }
+
+    const entry = path.join(resolved, name);
+    try {
+      stats = await lstat(entry);
+    } catch (error) {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    }
+    if (!stats.isSymbolicLink()) {
+      resolved = entry;
+      continue;
+    }
+    if (!ownedByUserOrRoot(stats))
+      throw new Error(
+        `${entry} is a symbolic link that belongs to another user. ${PARENT_ADVICE}`,
+      );
+    links += 1;
+    if (links > MAX_LINKS)
+      throw new Error(
+        `${target} goes through more than ${MAX_LINKS} symbolic links. ${PARENT_ADVICE}`,
+      );
+    const link = await readlink(entry);
+    const linkRoot = path.parse(link).root;
+    pending = [...link.slice(linkRoot.length).split(path.sep), ...pending];
+    if (linkRoot) resolved = linkRoot;
+    // The walk goes on from the start of the link target, so the directory
+    // it resumes from is checked again before its first entry is read.
+    stats = await lstat(resolved);
+  }
+}
+
 /**
  * Check the scratch root before anything in it is trusted. Resolves false
- * when the root does not exist. The root sits at a fixed path in a shared
- * temporary directory so that separate script runs find the state file, and
- * another user could create that path first. A root that is a symbolic link,
- * is not a directory, belongs to another user or grants any permission to
- * group or others is rejected with an error.
- *
- * The directory that holds the root is checked too, because another user
- * who can write to it could rename the root away and put their own in its
- * place after this check. It must be a directory owned by the current user
- * or by root, and writable by group or others only with the sticky bit set,
- * as the system temporary directory is.
+ * when the root or one of its ancestors does not exist. The root sits at a
+ * fixed path in a shared temporary directory so that separate script runs
+ * find the state file, and another user could create that path first. A
+ * root that is a symbolic link, is not a directory, belongs to another user
+ * or grants any permission to group or others is rejected with an error.
+ * Every ancestor is checked by `resolveTrustedDirectory`.
  */
 async function checkPrivateRoot() {
-  const parent = path.dirname(HARNESS);
-  let parentStats;
-  try {
-    parentStats = await lstat(parent);
-  } catch (error) {
-    if (error.code === "ENOENT") return false;
-    throw error;
-  }
-  if (!parentStats.isDirectory())
-    throw new Error(`${parent} is not a directory. ${PARENT_ADVICE}`);
-  if (
-    typeof process.getuid === "function" &&
-    parentStats.uid !== process.getuid() &&
-    parentStats.uid !== 0
-  )
-    throw new Error(`${parent} belongs to another user. ${PARENT_ADVICE}`);
-  if ((parentStats.mode & 0o022) !== 0 && (parentStats.mode & 0o1000) === 0)
-    throw new Error(
-      `${parent} is writable by other users without the sticky bit (mode ${(parentStats.mode & 0o7777).toString(8)}). ${PARENT_ADVICE}`,
-    );
+  const parent = await resolveTrustedDirectory(path.dirname(HARNESS));
+  if (parent === undefined) return false;
 
   let stats;
   try {
-    stats = await lstat(HARNESS);
+    stats = await lstat(path.join(parent, path.basename(HARNESS)));
   } catch (error) {
     if (error.code === "ENOENT") return false;
     throw error;
@@ -174,9 +233,15 @@ async function checkPrivateRoot() {
   return true;
 }
 
-/** Create the scratch root with mode 0700 when it is missing, then check it. */
+/**
+ * Check the scratch root, and create it and any missing ancestors with mode
+ * 0700 when it is missing. Existing ancestors are checked before anything is
+ * created, and the whole path again afterwards, so a directory created here
+ * is trusted only once the walk has accepted it.
+ */
 export async function ensurePrivateRoot() {
-  await mkdir(path.dirname(HARNESS), { recursive: true });
+  if (await checkPrivateRoot()) return;
+  await mkdir(path.dirname(HARNESS), { recursive: true, mode: 0o700 });
   try {
     await mkdir(HARNESS, { mode: 0o700 });
   } catch (error) {
