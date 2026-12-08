@@ -15,8 +15,8 @@ import {
   type Binding,
 } from "../src/store";
 import {
-  configDocuments,
   environmentCredential,
+  readConfiguration,
   readConfiguredEntries,
   startupDiscovery,
   stripJsonComments,
@@ -39,11 +39,15 @@ function providerJSON(
 let root: string;
 let cwd: string;
 let configHome: string;
+let system: string;
+let plist: string;
 
 beforeEach(() => {
   root = mkdtempSync(path.join(os.tmpdir(), "scout-startup-"));
   cwd = path.join(root, "project");
   configHome = path.join(root, "xdg-config");
+  system = path.join(root, "system");
+  plist = path.join(root, "managed", "ai.opencode.managed.plist");
   mkdirSync(path.join(cwd, ".opencode"), { recursive: true });
   mkdirSync(path.join(configHome, "opencode"), { recursive: true });
 });
@@ -52,11 +56,24 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+// The system directory and the managed preference plist point into the
+// test's own directory, so the machine's managed configuration never leaks
+// into a case.
 const sources = (env: Record<string, string | undefined> = {}) => ({
   env: { XDG_CONFIG_HOME: configHome, ...env },
   cwd,
   home: root,
+  systemDirectory: system,
+  preferences: [plist],
 });
+
+const write = (file: string, text: string): void => {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+};
+
+const actualyzeAt = (baseURL: string, apiKey = "k"): string =>
+  providerJSON("actualyze", { baseURL, apiKey, probe: ACTUALYZE_PROBE_ID });
 
 describe("stripJsonComments", () => {
   it("removes line and block comments outside strings", () => {
@@ -118,43 +135,142 @@ describe("substitute", () => {
   });
 });
 
-describe("configDocuments", () => {
-  it("reads the global, OPENCODE_CONFIG, project, project .opencode and OPENCODE_CONFIG_CONTENT sources in OpenCode's order", () => {
-    writeFileSync(
+describe("readConfiguration", () => {
+  const order = (configuration: ReturnType<typeof readConfiguration>) =>
+    configuration.documents.map((d) => Object.keys(d.providers)[0]);
+
+  it("folds global, OPENCODE_CONFIG, parent and project files, parent and project .opencode, OPENCODE_CONFIG_CONTENT and the system directory in OpenCode's order", () => {
+    write(
       path.join(configHome, "opencode", "opencode.json"),
       providerJSON("g", {}),
     );
-    writeFileSync(
+    const explicit = path.join(root, "explicit.json");
+    write(explicit, providerJSON("e", {}));
+    // `root` is the project directory's parent.
+    write(path.join(root, "opencode.json"), providerJSON("parent", {}));
+    write(path.join(root, "opencode.jsonc"), providerJSON("parent-c", {}));
+    write(path.join(cwd, "opencode.json"), providerJSON("p", {}));
+    write(
+      path.join(root, ".opencode", "opencode.json"),
+      providerJSON("parent-dot", {}),
+    );
+    write(
       path.join(cwd, ".opencode", "opencode.jsonc"),
       `// jsonc\n${providerJSON("d", {})}`,
     );
-    writeFileSync(path.join(cwd, "opencode.json"), providerJSON("p", {}));
-    const explicit = path.join(root, "explicit.json");
-    writeFileSync(explicit, providerJSON("e", {}));
-    const documents = configDocuments(
+    write(path.join(system, "opencode.json"), providerJSON("s", {}));
+    const configuration = readConfiguration(
       sources({
         OPENCODE_CONFIG: explicit,
         OPENCODE_CONFIG_CONTENT: providerJSON("c", {}),
       }),
     );
-    expect(documents.map((d) => Object.keys(d.providers)[0])).toEqual([
+    expect(order(configuration)).toEqual([
       "g",
       "e",
+      "parent",
+      "parent-c",
       "p",
+      "parent-dot",
       "d",
       "c",
+      "s",
     ]);
+    expect(configuration.unfolded).toEqual(new Set());
   });
 
-  it("skips a file that is not JSON and reads one with no providers as empty", () => {
-    writeFileSync(path.join(cwd, "opencode.json"), "{ not json");
-    writeFileSync(
+  it("reads the global directory from OPENCODE_CONFIG_DIR instead of the XDG one", () => {
+    write(
+      path.join(configHome, "opencode", "opencode.json"),
+      providerJSON("xdg", {}),
+    );
+    const custom = path.join(root, "custom-config");
+    write(path.join(custom, "opencode.json"), providerJSON("custom", {}));
+    expect(
+      order(readConfiguration(sources({ OPENCODE_CONFIG_DIR: custom }))),
+    ).toEqual(["custom"]);
+  });
+
+  it("reads no project, parent or overlay source when project configuration is disabled, OPENCODE_CONFIG_PROJECT_DISABLE taking precedence", () => {
+    write(path.join(root, "opencode.json"), providerJSON("parent", {}));
+    write(path.join(cwd, "opencode.json"), providerJSON("p", {}));
+    write(path.join(cwd, ".opencode", "opencode.json"), providerJSON("d", {}));
+    write(
+      path.join(configHome, "opencode", "project", "id", "opencode.json"),
+      providerJSON("o", {}),
+    );
+    const disabled = readConfiguration(
+      sources({ OPENCODE_DISABLE_PROJECT_CONFIG: "true" }),
+    );
+    expect(order(disabled)).toEqual([]);
+    expect(disabled.unfolded).toEqual(new Set());
+    expect(
+      order(
+        readConfiguration(
+          sources({
+            OPENCODE_CONFIG_PROJECT_DISABLE: "0",
+            OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+          }),
+        ),
+      ),
+    ).toEqual(["parent", "p", "d"]);
+  });
+
+  it("does not read the global directory a second time as a parent's .opencode, nor walk the parents of a project that is the global directory", () => {
+    const globalDirectory = path.join(root, ".opencode");
+    write(path.join(globalDirectory, "opencode.json"), providerJSON("g", {}));
+    write(path.join(root, "opencode.json"), providerJSON("parent", {}));
+    write(path.join(cwd, "opencode.json"), providerJSON("p", {}));
+    expect(
+      order(
+        readConfiguration(sources({ OPENCODE_CONFIG_DIR: globalDirectory })),
+      ),
+    ).toEqual(["g", "parent", "p"]);
+    expect(
+      order(
+        readConfiguration({
+          ...sources({ OPENCODE_CONFIG_DIR: globalDirectory }),
+          cwd: globalDirectory,
+        }),
+      ),
+    ).toEqual(["g"]);
+  });
+
+  it("names the providers a per-project overlay or a V1 provider block sets as unfolded", () => {
+    write(
+      path.join(configHome, "opencode", "project", "abc", "opencode.jsonc"),
+      `// overlay\n${providerJSON("actualyze", { baseURL: BASE })}`,
+    );
+    write(
+      path.join(cwd, "opencode.json"),
+      JSON.stringify({
+        provider: { "azure-cognitive-services": {}, other: {} },
+      }),
+    );
+    expect(readConfiguration(sources()).unfolded).toEqual(
+      new Set(["actualyze", "azure", "other"]),
+    );
+  });
+
+  it("marks every provider unfolded when a managed preference plist exists, an overlay or a source file does not parse", () => {
+    write(plist, "<plist/>");
+    expect(readConfiguration(sources()).unfolded).toBe("all");
+    rmSync(plist);
+    write(
+      path.join(configHome, "opencode", "project", "abc", "opencode.json"),
+      "{ not json",
+    );
+    expect(readConfiguration(sources()).unfolded).toBe("all");
+    rmSync(path.join(configHome, "opencode", "project"), { recursive: true });
+    write(path.join(cwd, "opencode.json"), "{ not json");
+    write(
       path.join(configHome, "opencode", "opencode.json"),
       JSON.stringify({ model: "x" }),
     );
-    expect(configDocuments(sources())).toEqual([
-      { providers: {}, disabled: [] },
-    ]);
+    expect(readConfiguration(sources())).toEqual({
+      documents: [{ providers: {}, disabled: [], legacy: [] }],
+      unfolded: "all",
+    });
   });
 });
 
@@ -192,6 +308,7 @@ describe("readConfiguredEntries", () => {
         baseURL: BASE,
         apiKey: "k1",
         probe: ACTUALYZE_PROBE_ID,
+        confirmed: true,
       },
     ]);
   });
@@ -217,6 +334,7 @@ describe("readConfiguredEntries", () => {
         baseURL: BASE,
         apiKey: "global-key",
         probe: ACTUALYZE_PROBE_ID,
+        confirmed: true,
       },
     ]);
   });
@@ -245,6 +363,7 @@ describe("readConfiguredEntries", () => {
         apiKey: "global-key",
         probe: ACTUALYZE_PROBE_ID,
         headers: { "x-team": "t" },
+        confirmed: true,
       },
     ]);
   });
@@ -292,6 +411,137 @@ describe("readConfiguredEntries", () => {
       readConfiguredEntries(sources({ OPENCODE_CONFIG: explicit }))[0]?.baseURL,
     ).toBe(BASE);
   });
+
+  it("confirms only the entries no unfolded source could set", () => {
+    write(
+      path.join(configHome, "opencode", "project", "abc", "opencode.json"),
+      providerJSON("actualyze", { baseURL: "http://overlay/v1" }),
+    );
+    const content = JSON.stringify({
+      providers: {
+        actualyze: {
+          settings: { baseURL: BASE, apiKey: "k", probe: ACTUALYZE_PROBE_ID },
+        },
+        "actualyze-stage": {
+          settings: { baseURL: BASE, apiKey: "k", probe: ACTUALYZE_PROBE_ID },
+        },
+      },
+    });
+    expect(
+      readConfiguredEntries(sources({ OPENCODE_CONFIG_CONTENT: content })).map(
+        (e) => [e.providerID, e.confirmed],
+      ),
+    ).toEqual([
+      ["actualyze", false],
+      ["actualyze-stage", true],
+    ]);
+  });
+});
+
+describe("startup from the configuration files", () => {
+  const SUPERSEDED = "http://127.0.0.1:9/superseded/v1";
+
+  it("on a cold start, sends the key only to the base URL a later source puts in place of an earlier one", async () => {
+    write(
+      path.join(configHome, "opencode", "opencode.json"),
+      actualyzeAt(SUPERSEDED),
+    );
+    write(path.join(cwd, "opencode.json"), actualyzeAt(SUPERSEDED));
+    // A parent's .opencode outranks the project's own opencode.json, and the
+    // system directory outranks every other file.
+    write(
+      path.join(root, ".opencode", "opencode.json"),
+      providerJSON("actualyze", { baseURL: "http://127.0.0.1:9/parent/v1" }),
+    );
+    write(
+      path.join(system, "opencode.json"),
+      providerJSON("actualyze", { baseURL: BASE }),
+    );
+    const discover = vi.fn(
+      async (
+        _target: DiscoveryTarget,
+        _signal: AbortSignal,
+      ): Promise<DiscoveryResult> => ({
+        ok: true,
+        inventory: {
+          modelListAttempt: "ready",
+          probeAttempt: "complete",
+          models: [{ id: "gpt-4o" }],
+          completedAt: "2026-11-10T00:00:00.000Z",
+        },
+      }),
+    );
+    const outcomes = await startupDiscovery({
+      entries: readConfiguredEntries(sources()),
+      store: createStore(),
+      state: createTransformState(),
+      timeoutMs: 5000,
+      discover,
+    });
+    expect(outcomes).toEqual([
+      { providerID: "actualyze", source: "discovered" },
+    ]);
+    expect(discover.mock.calls.map((call) => call[0])).toEqual([
+      {
+        providerID: "actualyze",
+        baseURL: BASE,
+        apiKey: "k",
+        probe: ACTUALYZE_PROBE_ID,
+      },
+    ]);
+  });
+
+  it("sends no request while a managed preference plist exists, and still serves the stored binding", async () => {
+    write(path.join(cwd, "opencode.json"), actualyzeAt(BASE));
+    write(plist, "<plist/>");
+    const entries = readConfiguredEntries(sources());
+    const [first] = entries;
+    expect(first?.confirmed).toBe(false);
+    const discover = vi.fn();
+    const cold = await startupDiscovery({
+      entries,
+      store: createStore(),
+      state: createTransformState(),
+      timeoutMs: 5000,
+      discover,
+    });
+    expect(cold).toEqual([
+      { providerID: "actualyze", source: "skipped", reason: "unconfirmed" },
+    ]);
+
+    const store = createStore();
+    const state = createTransformState();
+    const keys = targetKeys({
+      providerID: "actualyze",
+      baseURL: normalizeBaseURL(BASE),
+      probe: ACTUALYZE_PROBE_ID,
+      apiKey: "k",
+      headers: undefined,
+    });
+    const stored: Binding = {
+      key: keys.key,
+      endpointKey: keys.endpointKey,
+      providerID: "actualyze",
+      credential: "settings",
+      inventory: {
+        modelListAttempt: "ready",
+        probeAttempt: "complete",
+        models: [{ id: "gpt-4o" }],
+        completedAt: "2026-11-10T00:00:00.000Z",
+      },
+    };
+    store.seed(stored);
+    const warm = await startupDiscovery({
+      entries,
+      store,
+      state,
+      timeoutMs: 5000,
+      discover,
+    });
+    expect(warm).toEqual([{ providerID: "actualyze", source: "stored" }]);
+    expect(state.active.get("actualyze")).toBe(stored);
+    expect(discover).not.toHaveBeenCalled();
+  });
 });
 
 describe("startupDiscovery", () => {
@@ -300,6 +550,7 @@ describe("startupDiscovery", () => {
     baseURL: BASE,
     apiKey: "k1",
     probe: ACTUALYZE_PROBE_ID,
+    confirmed: true,
   };
   const keysOf = (e: ConfiguredEntry) =>
     targetKeys({
@@ -471,7 +722,9 @@ describe("startupDiscovery", () => {
         timeoutMs: 0,
         discover: skipped,
       }),
-    ).toEqual([{ providerID: "actualyze", source: "skipped" }]);
+    ).toEqual([
+      { providerID: "actualyze", source: "skipped", reason: "budget" },
+    ]);
     expect(skipped).not.toHaveBeenCalled();
     expect(state.active.size).toBe(0);
     expect(store.served(keysOf(entry).key)).toBeUndefined();

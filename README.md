@@ -395,18 +395,29 @@ against that entry's own base URL and nothing else, within
 and `opencode models` work as the first command of a start, on the
 background service and on a private server (`--standalone`), from the first
 start after install. A timeout or failure changes nothing: the start goes
-on, and background discovery fills the models in later as before. Entries
-read only from a parent directory of the project, from managed preferences
-or from remote documents are not covered, and neither is the built-in
-`actualyze` provider when its key is a connected integration key with no
-config entry: those get their models once loading finishes. The plugin
-reads the configuration sources in OpenCode's order (the global directory,
-the file `OPENCODE_CONFIG` names, the project's `opencode.json` or
-`opencode.jsonc`, the project's `.opencode` directory, then
-`OPENCODE_CONFIG_CONTENT`); a later source overrides an earlier one setting
-by setting, `{env:NAME}` and `{file:path}` are replaced anywhere in a
-document's text before it is parsed (a file path relative to that
-document's directory), and comments and trailing commas are accepted.
+on, and background discovery fills the models in later as before. The
+built-in `actualyze` provider is not covered when its key is a connected
+integration key with no config entry: it gets its models once loading
+finishes. The plugin reads the configuration files in OpenCode's order: the
+global directory (`OPENCODE_CONFIG_DIR`, else `~/.config/opencode`), the
+file `OPENCODE_CONFIG` names, `opencode.json` and `opencode.jsonc` in the
+project directory and each of its parents, the `.opencode` directories of
+the same directories, `OPENCODE_CONFIG_CONTENT`, then the system directory
+(`/Library/Application Support/opencode` on macOS, `/etc/opencode` on
+Linux). Project files are skipped when `OPENCODE_DISABLE_PROJECT_CONFIG` is
+set. A later source overrides an earlier one setting by setting,
+`{env:NAME}` and `{file:path}` are replaced anywhere in a document's text
+before it is parsed (a file path relative to that document's directory),
+and comments and trailing commas are accepted. A key is sent at setup only
+when no source the plugin does not read could replace the entry's base URL,
+key or probe. A macOS managed preferences profile
+(`ai.opencode.managed.plist`), or a configuration file that exists but
+does not parse, stops the request for every entry; a per-project overlay
+directory (`~/.config/opencode/project/<id>`) or a V1 `provider` block
+stops it for the providers it names. Such an entry still gets its stored
+inventory at once, and otherwise its models once loading finishes.
+Console and remote (well-known) configuration load below your own files,
+so they cannot replace a setting the plugin reads.
 Several such entries are discovered at the same time, so the wait is one
 budget, through the same job path as every other discovery (an in-flight
 job for the same key is joined, the one-minute throttle and a server's
