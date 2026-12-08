@@ -236,6 +236,13 @@ describe("variants", () => {
     ).toEqual([]);
   });
 
+  it("adds none for embedding models, even with a reported effort set", () => {
+    expect(
+      one({ reasoning: true, modelType: "embedding", efforts: ["low"] }).patch
+        .variants,
+    ).toEqual([]);
+  });
+
   it("uses a positive models.dev reasoning signal unless the probe denies it", () => {
     const index = modelsDev("deepseek-r1", { variants: [{ id: "high" }] });
     expect(one(undefined, { id: "deepseek-r1", index }).patch.variants).toEqual(

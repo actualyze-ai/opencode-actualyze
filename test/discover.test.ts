@@ -22,6 +22,8 @@ vi.mock("../src/probes/index", async () => {
 
 import {
   discoverProvider,
+  MAX_EFFORT_NAME_LENGTH,
+  MAX_EFFORTS,
   MAX_RETRY_DELAY_MS,
   retryAtFromHeaders,
   sanitizeProbeMeta,
@@ -453,14 +455,20 @@ describe("discoverProvider probes", () => {
     ]);
   });
 
-  it("enriches an alias-keyed probe meta by the served id", async () => {
+  it("sanitizes probe-reported efforts before they reach the inventory", async () => {
     probeControl.override = async () => ({
       key: "omlx",
       probe: async () => ({
         models: {
           "chat-model": {
             reasoning: true,
-            efforts: ["low", "medium", "xhigh"],
+            efforts: [
+              "low",
+              "medium",
+              "low",
+              "x".repeat(MAX_EFFORT_NAME_LENGTH + 1),
+              "xhigh",
+            ],
           },
         },
       }),
@@ -541,5 +549,29 @@ describe("sanitizeProbeMeta", () => {
       }),
     ).toEqual({ reasoning: true });
     expect(sanitizeProbeMeta({ efforts: "low" })).toEqual({});
+  });
+
+  it("keeps each effort name once, in reported order", () => {
+    expect(
+      sanitizeProbeMeta({ efforts: ["high", "low", "high", "off", "low"] }),
+    ).toEqual({ efforts: ["high", "low", "off"] });
+  });
+
+  it("drops effort names longer than the limit and keeps those at it", () => {
+    const atLimit = "a".repeat(MAX_EFFORT_NAME_LENGTH);
+    const tooLong = "b".repeat(MAX_EFFORT_NAME_LENGTH + 1);
+    expect(sanitizeProbeMeta({ efforts: [tooLong, atLimit] })).toEqual({
+      efforts: [atLimit],
+    });
+    expect(sanitizeProbeMeta({ efforts: [tooLong] })).toEqual({});
+  });
+
+  it("stops at the effort count limit, counting distinct valid names only", () => {
+    const names = Array.from({ length: MAX_EFFORTS + 4 }, (_, i) => `e${i}`);
+    // Repeats and invalid entries ahead of the limit do not use up slots.
+    const reported = ["e0", "", "e0", 5, ...names];
+    expect(sanitizeProbeMeta({ efforts: reported })).toEqual({
+      efforts: names.slice(0, MAX_EFFORTS),
+    });
   });
 });

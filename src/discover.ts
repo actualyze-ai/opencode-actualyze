@@ -55,13 +55,16 @@ export const UNKNOWN_OUTPUT_LIMIT = 0;
 const LIST_TIMEOUT_MS = 10_000;
 
 export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
+/** At most this many probe-reported effort names become variants. */
+export const MAX_EFFORTS = 16;
+/** Longer probe-reported effort names are dropped. */
+export const MAX_EFFORT_NAME_LENGTH = 64;
 /**
  * The known effort levels, plus any level a server probe reports (e.g.
  * oMLX's `xhigh`); unknown strings pass through to `settings.reasoningEffort`.
  */
 export type ReasoningEffort =
-  | (typeof REASONING_EFFORTS)[number]
-  | (string & {});
+  (typeof REASONING_EFFORTS)[number] | (string & {});
 
 /** A provider to discover, with its credential already resolved. */
 export interface DiscoveryTarget {
@@ -330,11 +333,20 @@ export function sanitizeProbeMeta(value: unknown): ProbeModelMeta | undefined {
     );
   }
   if (Array.isArray(value.efforts)) {
-    // Keep only non-empty effort names; a malformed entry never drops the rest.
+    // Each name becomes a variant ID, so keep distinct, short names, and a
+    // bounded number of them. A malformed entry never drops the rest.
     const reported: unknown[] = value.efforts;
-    const efforts = reported
-      .map((effort) => nonEmptyString(effort))
-      .filter((effort): effort is string => effort !== undefined);
+    const efforts: string[] = [];
+    for (const effort of reported) {
+      const name = nonEmptyString(effort);
+      if (
+        name !== undefined &&
+        name.length <= MAX_EFFORT_NAME_LENGTH &&
+        !efforts.includes(name)
+      )
+        efforts.push(name);
+      if (efforts.length === MAX_EFFORTS) break;
+    }
     if (efforts.length > 0) meta.efforts = efforts;
   }
   const cost = sanitizeCost(value.cost);
@@ -522,8 +534,9 @@ export interface MappedModel {
 
 export interface MappingOptions {
   /**
-   * Emit `low`/`medium`/`high` effort variants (`settings.reasoningEffort`)
-   * for reasoning models. Only meaningful on the openai-compatible package.
+   * Emit effort variants (`settings.reasoningEffort`) for reasoning models:
+   * the levels the probe reports, else `low`/`medium`/`high`. Only
+   * meaningful on the openai-compatible package.
    */
   readonly reasoningVariants: boolean;
 }
