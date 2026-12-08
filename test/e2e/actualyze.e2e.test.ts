@@ -516,18 +516,28 @@ function gatedReload() {
       )?.instanceID;
     },
     /**
-     * Release the reload and wait until it has finished: the config
-     * provider plugin, which runs after the gated plugin, publishes
-     * `provider.updated` once it has set up again.
+     * Release the reload and wait until it has finished. Until the config
+     * provider plugin, which runs after the gated plugin, has set up
+     * again, the provider list holds the built-in base URL; once it has,
+     * the list holds the configured one.
      */
-    async releaseAndSettle(): Promise<void> {
-      const releasedAt = Date.now();
+    async releaseAndSettle(
+      host: OpenCode.Interface,
+      location: { directory: string },
+      baseURL: string,
+    ): Promise<void> {
+      const read = async (): Promise<unknown> => {
+        const provider = (await host.provider.list({ location })).data.find(
+          (entry) => entry.id === "actualyze",
+        );
+        const configured: unknown = provider?.settings?.baseURL;
+        return configured;
+      };
+      expect(await read()).not.toBe(baseURL);
       release();
       expect(
-        await eventually(
-          async () =>
-            providerUpdates.some((at) => at >= releasedAt) ? true : undefined,
-          10_000,
+        await eventually(async () =>
+          (await read()) === baseURL ? true : undefined,
         ),
       ).toBe(true);
       await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -598,7 +608,7 @@ describe("a reload of scout with a key connected while a later plugin loads", ()
       productionAuthorizations.filter(
         (value) => value === `Bearer ${RELOAD_KEY}`,
       ).length;
-    await gate.releaseAndSettle();
+    await gate.releaseAndSettle(host!, location, `${mockURL}/openai/v1`);
     expect(withNewKey()).toBe(0);
 
     await gate.changePluginList(host!);
@@ -669,7 +679,7 @@ describe("a reload of scout that outlasts the plugin list rule", () => {
 
     // The reload ends with the plugin list unchanged, so the host publishes
     // no `plugin.updated` and the instance stays held.
-    await gate.releaseAndSettle();
+    await gate.releaseAndSettle(host!, location, `${mockURL}/openai/v1`);
     expect(sent()).toEqual(before);
     expect((await gate.record())?.held).toBe(true);
     const heldInstance = await gate.instanceID();

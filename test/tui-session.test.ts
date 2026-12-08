@@ -1127,7 +1127,7 @@ describe("the picker's search", () => {
     },
   );
 
-  // OpenTUI's input throws on control characters, so each becomes a space.
+  // Each control character in the names reaches the picker as a space.
   it.each([
     [
       "with a connection",
