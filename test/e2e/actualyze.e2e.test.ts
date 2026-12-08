@@ -117,13 +117,14 @@ beforeAll(async () => {
   // scenario reaches the network.
   globalThis.fetch = (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
-    if (!url.startsWith(PRODUCTION_ORIGIN)) return realFetch(input, init);
+    const parsed = URL.parse(url);
+    if (parsed?.origin !== PRODUCTION_ORIGIN) return realFetch(input, init);
     productionAuthorizations.push(
       new Headers(
         init?.headers ?? (input instanceof Request ? input.headers : undefined),
       ).get("authorization") ?? "",
     );
-    const rewritten = `${mockURL}${url.slice(PRODUCTION_ORIGIN.length)}`;
+    const rewritten = `${mockURL}${parsed.pathname}${parsed.search}`;
     // A Request carries its own method, headers, and body.
     return realFetch(
       input instanceof Request ? new Request(rewritten, input) : rewritten,
