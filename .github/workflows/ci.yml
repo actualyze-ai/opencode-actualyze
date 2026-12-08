@@ -2,23 +2,25 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
+  push:
+    branches: [main]
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    concurrency:
-      group: ci-${{ github.ref }}
-      cancel-in-progress: true
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "24"
-
-      - run: npm ci
-
-      - run: npm run check
+  ci:
+    name: ci
+    uses: actualyze-ai/oss-workflows/.github/workflows/node-ci.yml@9a9312da0904398522c8f9b26b166588afe6e1f1 # v1.1.1
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    with:
+      # Node 22 cannot parse the `await using` in the OpenCode host that the
+      # E2E lane embeds.
+      node-versions: '["24"]'
