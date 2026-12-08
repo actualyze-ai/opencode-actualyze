@@ -7,9 +7,9 @@ const { reconcilerMock, coreMock } = vi.hoisted(() => ({
   reconcilerMock: () => ({
     createElement: (tag: string) => ({
       tag,
-      props: {} as Record<string, unknown>,
+      props: {},
       children: [] as unknown[],
-      content: undefined as unknown,
+      content: undefined,
     }),
     setProp: (
       node: { props: Record<string, unknown> },

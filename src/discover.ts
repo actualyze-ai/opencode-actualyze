@@ -12,7 +12,6 @@ import { resolveProbe } from "./probes/index";
 import type {
   OpenAIModelEntry,
   ProbeContext,
-  ProbeInputModality,
   ProbeKey,
   ProbeModelCost,
   ProbeModelMeta,
@@ -550,9 +549,7 @@ function inputEvidence(
   if (reported) {
     const evidence = {} as InputModalityEvidence;
     for (const modality of INPUT_MODALITIES)
-      evidence[modality] = probeFlag(
-        reported.includes(modality as ProbeInputModality),
-      );
+      evidence[modality] = probeFlag(reported.includes(modality));
     return evidence;
   }
   const evidence: InputModalityEvidence = {

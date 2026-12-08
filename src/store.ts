@@ -33,9 +33,7 @@ export const MIN_REFRESH_INTERVAL_MS = 60_000;
 
 /** Credential that produced a binding: none, `settings.apiKey`, or an integration connection hash. */
 export type CredentialFingerprint =
-  | "none"
-  | "settings"
-  | `integration:${string}`;
+  "none" | "settings" | `integration:${string}`;
 
 /** Immutable result of a successful discovery for one target. */
 export interface Binding {

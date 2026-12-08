@@ -161,7 +161,7 @@ function withOptions(options: Record<string, unknown>): Plugin.Plugin {
       plugin.setup(
         Object.create(context, { options: { value: options } }) as never,
       ),
-  } as Plugin.Plugin;
+  };
 }
 
 async function createHost(

@@ -75,7 +75,7 @@ async function* hostEvents(
     yield {
       type: event.type,
       ...(event.location ? { location: event.location } : {}),
-      ...("data" in event ? { data: event.data as unknown } : {}),
+      ...("data" in event ? { data: event.data } : {}),
     };
   }
 }

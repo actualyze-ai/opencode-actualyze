@@ -50,7 +50,7 @@ export interface SourceRecordLike {
 }
 
 export const EMPTY_INDEX: ModelsDevIndex = Object.freeze({
-  entries: Object.freeze([]) as readonly IndexEntry[],
+  entries: Object.freeze([]),
   exact: new Map<string, ModelsDevMatch>(),
 });
 
