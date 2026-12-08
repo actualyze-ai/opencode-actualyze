@@ -235,20 +235,31 @@ async function checkPrivateRoot() {
 
 /**
  * Check the scratch root, and create it and any missing ancestors with mode
- * 0700 when it is missing. Existing ancestors are checked before anything is
- * created, and the whole path again afterwards, so a directory created here
- * is trusted only once the walk has accepted it.
+ * 0700 when it is missing. Directories are created one at a time, each
+ * inside the real path of a parent the walk has just accepted, and the whole
+ * path is checked again before the next one. A directory another user
+ * creates first under a shared parent is therefore refused before anything
+ * is created inside it.
  */
 export async function ensurePrivateRoot() {
-  if (await checkPrivateRoot()) return;
-  await mkdir(path.dirname(HARNESS), { recursive: true, mode: 0o700 });
-  try {
-    await mkdir(HARNESS, { mode: 0o700 });
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
+  const depth = HARNESS.split(path.sep).filter(Boolean).length;
+  for (let created = 0; created <= depth; created += 1) {
+    if (await checkPrivateRoot()) return;
+    let missing = HARNESS;
+    let parent = await resolveTrustedDirectory(path.dirname(missing));
+    while (parent === undefined) {
+      missing = path.dirname(missing);
+      parent = await resolveTrustedDirectory(path.dirname(missing));
+    }
+    try {
+      await mkdir(path.join(parent, path.basename(missing)), { mode: 0o700 });
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
   }
-  if (!(await checkPrivateRoot()))
-    throw new Error(`${HARNESS} is missing after it was created.`);
+  throw new Error(
+    `${HARNESS} is still missing after its directories were created.`,
+  );
 }
 
 /** Attempts at an unused temporary name before `writePrivateFile` gives up. */
