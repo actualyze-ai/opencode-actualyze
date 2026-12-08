@@ -26,6 +26,7 @@ import {
   retryAtFromHeaders,
   sanitizeProbeMeta,
 } from "../src/discover";
+import { MAX_EFFORT_NAME_LENGTH, MAX_EFFORTS } from "../src/probes/util";
 
 function listResponse(data: unknown, status = 200) {
   return {
@@ -453,6 +454,35 @@ describe("discoverProvider probes", () => {
     ]);
   });
 
+  it("sanitizes probe-reported efforts before they reach the inventory", async () => {
+    probeControl.override = async () => ({
+      key: "omlx",
+      probe: async () => ({
+        models: {
+          "chat-model": {
+            reasoning: true,
+            efforts: [
+              "low",
+              "medium",
+              "low",
+              "x".repeat(MAX_EFFORT_NAME_LENGTH + 1),
+              "xhigh",
+            ],
+          },
+        },
+      }),
+    });
+    mockFetch.mockResolvedValue(listResponse([vllmEntry("chat-model")]));
+    const result = await discoverProvider({ ...target, probe: "omlx" });
+    expect(result.ok && result.inventory.models).toEqual([
+      {
+        id: "chat-model",
+        created: 1_700_000_000,
+        meta: { reasoning: true, efforts: ["low", "medium", "xhigh"] },
+      },
+    ]);
+  });
+
   it("keeps the listed models when the probe throws", async () => {
     probeControl.override = async () => ({
       key: "omlx",
@@ -502,5 +532,45 @@ describe("sanitizeProbeMeta", () => {
     expect(
       sanitizeProbeMeta({ cost: { input: 3, output: 15, cacheRead: 0.3 } }),
     ).toEqual({ cost: { input: 3, output: 15, cacheRead: 0.3 } });
+  });
+
+  it("keeps reported effort levels and drops malformed entries", () => {
+    expect(sanitizeProbeMeta({ efforts: ["low", "medium", "xhigh"] })).toEqual({
+      efforts: ["low", "medium", "xhigh"],
+    });
+    expect(sanitizeProbeMeta({ efforts: ["low", "", 7, null] })).toEqual({
+      efforts: ["low"],
+    });
+    expect(
+      sanitizeProbeMeta({
+        efforts: ["", 7],
+        reasoning: true,
+      }),
+    ).toEqual({ reasoning: true });
+    expect(sanitizeProbeMeta({ efforts: "low" })).toEqual({});
+  });
+
+  it("keeps each effort name once, in reported order", () => {
+    expect(
+      sanitizeProbeMeta({ efforts: ["high", "low", "high", "off", "low"] }),
+    ).toEqual({ efforts: ["high", "low", "off"] });
+  });
+
+  it("drops effort names longer than the limit and keeps those at it", () => {
+    const atLimit = "a".repeat(MAX_EFFORT_NAME_LENGTH);
+    const tooLong = "b".repeat(MAX_EFFORT_NAME_LENGTH + 1);
+    expect(sanitizeProbeMeta({ efforts: [tooLong, atLimit] })).toEqual({
+      efforts: [atLimit],
+    });
+    expect(sanitizeProbeMeta({ efforts: [tooLong] })).toEqual({});
+  });
+
+  it("stops at the effort count limit, counting distinct valid names only", () => {
+    const names = Array.from({ length: MAX_EFFORTS + 4 }, (_, i) => `e${i}`);
+    // Repeats and invalid entries ahead of the limit do not use up slots.
+    const reported = ["e0", "", "e0", 5, ...names];
+    expect(sanitizeProbeMeta({ efforts: reported })).toEqual({
+      efforts: names.slice(0, MAX_EFFORTS),
+    });
   });
 });

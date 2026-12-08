@@ -43,6 +43,37 @@ export function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/** At most this many reported effort names are kept. */
+export const MAX_EFFORTS = 16;
+/** Longer reported effort names are dropped. */
+export const MAX_EFFORT_NAME_LENGTH = 64;
+
+/**
+ * The usable effort names in a reported list: non-empty strings of at most
+ * `MAX_EFFORT_NAME_LENGTH` characters, once each, in reported order, and at
+ * most `MAX_EFFORTS` of them. Each name becomes a variant ID and is stored
+ * with the inventory. Names in `exclude` are skipped before counting.
+ */
+export function effortNames(
+  value: unknown,
+  exclude: readonly string[] = [],
+): string[] {
+  if (!Array.isArray(value)) return [];
+  const names: string[] = [];
+  for (const item of value as unknown[]) {
+    if (names.length === MAX_EFFORTS) break;
+    if (
+      typeof item === "string" &&
+      item.length > 0 &&
+      item.length <= MAX_EFFORT_NAME_LENGTH &&
+      !exclude.includes(item) &&
+      !names.includes(item)
+    )
+      names.push(item);
+  }
+  return names;
+}
+
 /**
  * Options for probeFetch.
  */

@@ -16,7 +16,12 @@ import type {
   ProbeModelCost,
   ProbeModelMeta,
 } from "./probes/index";
-import { buildHeaders, fetchOutcome, readJsonOutcome } from "./probes/util";
+import {
+  buildHeaders,
+  effortNames,
+  fetchOutcome,
+  readJsonOutcome,
+} from "./probes/util";
 import { extractModelOwner, formatModelName } from "./format";
 import {
   findModelsDevMatch,
@@ -55,7 +60,12 @@ export const UNKNOWN_OUTPUT_LIMIT = 0;
 const LIST_TIMEOUT_MS = 10_000;
 
 export const REASONING_EFFORTS = ["low", "medium", "high"] as const;
-export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+/**
+ * The known effort levels, plus any level a server probe reports (e.g.
+ * oMLX's `xhigh`); unknown strings pass through to `settings.reasoningEffort`.
+ */
+export type ReasoningEffort =
+  (typeof REASONING_EFFORTS)[number] | (string & {});
 
 /** A provider to discover, with its credential already resolved. */
 export interface DiscoveryTarget {
@@ -323,6 +333,9 @@ export function sanitizeProbeMeta(value: unknown): ProbeModelMeta | undefined {
       reported.includes(modality),
     );
   }
+  // A malformed entry never drops the rest.
+  const efforts = effortNames(value.efforts);
+  if (efforts.length > 0) meta.efforts = efforts;
   const cost = sanitizeCost(value.cost);
   if (cost) meta.cost = cost;
   return meta;
@@ -508,8 +521,9 @@ export interface MappedModel {
 
 export interface MappingOptions {
   /**
-   * Emit `low`/`medium`/`high` effort variants (`settings.reasoningEffort`)
-   * for reasoning models. Only meaningful on the openai-compatible package.
+   * Emit effort variants (`settings.reasoningEffort`) for reasoning models:
+   * the levels the probe reports, else `low`/`medium`/`high`. Only
+   * meaningful on the openai-compatible package.
    */
   readonly reasoningVariants: boolean;
 }
@@ -676,13 +690,18 @@ function mapModel(
 
   // Actualyze's OpenAI-compatible chat endpoint does not translate
   // `reasoning_effort` into the upstream provider's thinking settings, so
-  // effort variants would change nothing there.
+  // effort variants would change nothing there. A probe that reports the
+  // server's own effort set (oMLX) emits exactly that set.
+  const probeEfforts =
+    meta?.efforts !== undefined && meta.efforts.length > 0
+      ? [...meta.efforts]
+      : REASONING_EFFORTS;
   const variants =
     options.reasoningVariants &&
     probeKey !== "actualyze" &&
     !embedding &&
     isOn(reasoning)
-      ? REASONING_EFFORTS
+      ? probeEfforts
       : [];
 
   const evidence: CatalogModelRecord = {
