@@ -384,48 +384,72 @@ Inventories stored by an earlier run are served as soon as loading
 finishes, before any network request.
 
 One kind of entry is also discovered during plugin setup, before OpenCode
-builds its catalog: a `providers.<id>` entry in your configuration whose
-`settings` carry `"probe": "actualyze"`, an http(s) `baseURL` and an
-`apiKey` (a literal, `{env:NAME}`, or `{file:path}`), which is what the
-Actualyze App Setup Guide and the `aai start` launch write. Its stored
+builds its catalog. It is a `providers.<id>` entry in your configuration
+whose `settings` carry `"probe": "actualyze"`, an http(s) `baseURL` and an
+`apiKey` (a literal, `{env:NAME}` or `{file:path}`). The Actualyze App
+Setup Guide and the `aai start` launch write this shape. Its stored
 inventory is served at once, with no request. When there is none, the
 plugin lists the endpoint's models once, with that entry's own key and
 against that entry's own base URL and nothing else, within
 `startupTimeoutMs` (5 seconds). So a one-shot `opencode run -m <id>/<model>`
 and `opencode models` work as the first command of a start, on the
 background service and on a private server (`--standalone`), from the first
-start after install. A timeout or failure changes nothing: the start goes
-on, and background discovery fills the models in later as before. The
+start after install. A timeout or failure changes nothing. The start goes
+on and background discovery fills the models in later as before. The
 built-in `actualyze` provider is not covered when its key is a connected
-integration key with no config entry: it gets its models once loading
-finishes. The plugin reads the configuration files in OpenCode's order: the
-global directory (`OPENCODE_CONFIG_DIR`, else `~/.config/opencode`), the
-file `OPENCODE_CONFIG` names, `opencode.json` and `opencode.jsonc` in the
-project directory and each of its parents, the `.opencode` directories of
-the same directories, `OPENCODE_CONFIG_CONTENT`, then the system directory
+integration key with no config entry. It gets its models once loading
+finishes.
+
+The plugin reads the configuration files in the order OpenCode 2.4.5 and
+2.4.6 merge them. The first is the global directory, which is
+`OPENCODE_CONFIG_DIR` when set, else `$XDG_CONFIG_HOME/opencode`, else
+`~/.config/opencode`. Then come the file `OPENCODE_CONFIG` names,
+`opencode.json` and `opencode.jsonc` in the project directory and each of
+its parents, and the `.opencode` directories of the same directories. Last
+come `OPENCODE_CONFIG_CONTENT` and the system directory
 (`/Library/Application Support/opencode` on macOS, `/etc/opencode` on
-Linux). Project files are skipped when `OPENCODE_DISABLE_PROJECT_CONFIG` is
-set. A later source overrides an earlier one setting by setting,
-`{env:NAME}` and `{file:path}` are replaced anywhere in a document's text
-before it is parsed (a file path relative to that document's directory),
-and comments and trailing commas are accepted. A key is sent at setup only
-when no source the plugin does not read could replace the entry's base URL,
-key or probe. A macOS managed preferences profile
-(`ai.opencode.managed.plist`), or a configuration file that exists but
-does not parse, stops the request for every entry; a per-project overlay
-directory (`~/.config/opencode/project/<id>`) or a V1 `provider` block
-stops it for the providers it names. Such an entry still gets its stored
-inventory at once, and otherwise its models once loading finishes.
+Linux). Project files are skipped when `OPENCODE_CONFIG_PROJECT_DISABLE`
+is `1` or `true`. Its alias `OPENCODE_DISABLE_PROJECT_CONFIG` counts only
+when `OPENCODE_CONFIG_PROJECT_DISABLE` is unset. A later source overrides
+an earlier one setting by setting. `{env:NAME}` and `{file:path}` are
+replaced anywhere in a document's text before it is parsed, a file path
+relative to that document's directory. Comments and trailing commas are
+accepted.
+
+A key is sent at setup only when the plugin can establish that OpenCode
+will use that entry's base URL, key and probe. Otherwise the entry gets its
+stored inventory at once and its models once loading finishes. The
+request is skipped for every entry in these cases:
+
+- OpenCode is not 2.4.5 or 2.4.6 by its reported version, or runs embedded
+  through the SDK. Other releases merge configuration differently, and an
+  embedded host can be configured in ways the plugin cannot see.
+- A macOS managed preferences profile (`ai.opencode.managed.plist`) is
+  installed.
+- A config path cannot be checked, read or parsed. The plugin's parser is
+  at least as strict as OpenCode's, so text OpenCode might read
+  differently counts as unparsed.
+
+The request is skipped for the providers named in these cases:
+
+- The project's overlay directory (`~/.config/opencode/project/<id>`) sets
+  or disables them.
+- A V1 `provider` block sets them.
+- One of their entries has a field OpenCode's schema could reject, which
+  makes OpenCode drop that entry.
+
 Console and remote (well-known) configuration load below your own files,
 so they cannot replace a setting the plugin reads.
+
 Several such entries are discovered at the same time, so the wait is one
-budget, through the same job path as every other discovery (an in-flight
-job for the same key is joined, the one-minute throttle and a server's
-retry hint are honoured, and a failure is recorded). A provider named in
-`disabled_providers`, and the never-probed ids, are left out. When the entry's key is also the value of `ACTUALYZE_API_KEY` on
-the service (the `aai start` launch's shape), the inventory is stored
-under the connected key as well, so the first background check keeps it
-instead of discovering again.
+budget. They go through the same job path as every other discovery. An
+in-flight job for the same key is joined, the one-minute throttle and a
+server's retry hint are honoured and a failure is recorded. A provider
+named in `disabled_providers` and the never-probed ids are left out. When
+the entry's key is also the value of `ACTUALYZE_API_KEY` on the service
+(the `aai start` launch's shape), the inventory is stored under the
+connected key as well. The first background check then keeps it instead
+of discovering again.
 
 When OpenCode restarts plugins in a project that is already open:
 
