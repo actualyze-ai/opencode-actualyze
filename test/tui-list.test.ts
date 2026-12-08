@@ -136,6 +136,17 @@ describe("text cells", () => {
       expect(cell).toBe("日… ");
       expect(stringWidth(cell)).toBe(4);
     });
+
+    it("counts a symbol without an emoji variation selector as one column", () => {
+      expect(padText("❤", 2)).toBe("❤ ");
+      expect(padText("Orion™", 6)).toBe("Orion™");
+      expect(padText("Orion™", 8)).toBe("Orion™  ");
+    });
+
+    it("counts a symbol with an emoji variation selector as two columns", () => {
+      expect(padText("❤\uFE0F", 2)).toBe("❤\uFE0F");
+      expect(padText("❤\uFE0F", 3)).toBe("❤\uFE0F ");
+    });
   });
 });
 
