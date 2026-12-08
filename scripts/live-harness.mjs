@@ -63,10 +63,10 @@ import {
   chmod,
   lstat,
   mkdir,
+  open,
   readFile,
   rename,
   rm,
-  writeFile,
 } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
@@ -117,16 +117,45 @@ const REFUSED_PORT = Number(process.env.SCOUT_HARNESS_REFUSED_PORT ?? 47933);
 
 const ROOT_ADVICE =
   "Remove it or point SCOUT_HARNESS_DIR at a fresh directory.";
+const PARENT_ADVICE =
+  "Point SCOUT_HARNESS_DIR at a directory under one you own.";
 
 /**
  * Check the scratch root before anything in it is trusted. Resolves false
  * when the root does not exist. The root sits at a fixed path in a shared
  * temporary directory so that separate script runs find the state file, and
  * another user could create that path first. A root that is a symbolic link,
- * is not a directory, belongs to another user, or grants any permission to
+ * is not a directory, belongs to another user or grants any permission to
  * group or others is rejected with an error.
+ *
+ * The directory that holds the root is checked too, because another user
+ * who can write to it could rename the root away and put their own in its
+ * place after this check. It must be a directory owned by the current user
+ * or by root, and writable by group or others only with the sticky bit set,
+ * as the system temporary directory is.
  */
 async function checkPrivateRoot() {
+  const parent = path.dirname(HARNESS);
+  let parentStats;
+  try {
+    parentStats = await lstat(parent);
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+  if (!parentStats.isDirectory())
+    throw new Error(`${parent} is not a directory. ${PARENT_ADVICE}`);
+  if (
+    typeof process.getuid === "function" &&
+    parentStats.uid !== process.getuid() &&
+    parentStats.uid !== 0
+  )
+    throw new Error(`${parent} belongs to another user. ${PARENT_ADVICE}`);
+  if ((parentStats.mode & 0o022) !== 0 && (parentStats.mode & 0o1000) === 0)
+    throw new Error(
+      `${parent} is writable by other users without the sticky bit (mode ${(parentStats.mode & 0o7777).toString(8)}). ${PARENT_ADVICE}`,
+    );
+
   let stats;
   try {
     stats = await lstat(HARNESS);
@@ -153,22 +182,42 @@ export async function ensurePrivateRoot() {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
-  await checkPrivateRoot();
+  if (!(await checkPrivateRoot()))
+    throw new Error(`${HARNESS} is missing after it was created.`);
 }
+
+/** Attempts at an unused temporary name before `writePrivateFile` gives up. */
+const PRIVATE_FILE_ATTEMPTS = 5;
 
 /**
  * Write `content` to `file` with mode 0600. The content goes to a new file
  * created exclusively next to it and then replaces `file`, so the result is
- * owner-only even when `file` existed with a wider mode.
+ * owner-only even when `file` existed with a wider mode. A temporary name
+ * that already exists is never touched. The write moves on to a fresh name.
  */
 export async function writePrivateFile(file, content) {
-  const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    await writeFile(temporary, content, { flag: "wx", mode: 0o600 });
-    await rename(temporary, file);
-  } catch (error) {
-    await rm(temporary, { force: true });
-    throw error;
+  for (let attempt = 1; ; attempt += 1) {
+    const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+    let handle;
+    try {
+      handle = await open(temporary, "wx", 0o600);
+    } catch (error) {
+      if (error.code === "EEXIST" && attempt < PRIVATE_FILE_ATTEMPTS) continue;
+      throw error;
+    }
+    // From here the temporary file is this call's own, so a failure removes it.
+    try {
+      try {
+        await handle.writeFile(content);
+      } finally {
+        await handle.close();
+      }
+      await rename(temporary, file);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    return;
   }
 }
 
