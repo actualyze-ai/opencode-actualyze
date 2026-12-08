@@ -1086,7 +1086,8 @@ Nothing in your configuration needs to change. What changes:
 
 ## Support
 
-opencode-actualyze is maintained by Actualyze AI.
+opencode-actualyze is maintained by Actualyze AI
+([oss@actualyze.ai](mailto:oss@actualyze.ai)).
 
 | Topic                     | Support                                                                       |
 | ------------------------- | ----------------------------------------------------------------------------- |
