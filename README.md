@@ -1116,13 +1116,20 @@ npm install --ignore-scripts opencode-actualyze@<version>
 npm audit signatures
 ```
 
-The output must report verified registry signatures and verified attestations
-for `opencode-actualyze`. To look at one version's provenance record directly,
-run this.
+The summary counts the whole installed tree and must report no invalid or
+missing signatures. To confirm that this package's own attestation was
+verified, list its entry. The command below needs npm 11.12 or later and
+`jq`.
 
 ```bash
-npm view opencode-actualyze@<version> dist.attestations
+npm audit signatures --json --include-attestations \
+  | jq '.verified[] | select(.name == "opencode-actualyze")
+        | {version, provenance: .attestations.provenance.predicateType}'
 ```
+
+It must print the version you installed with the provenance type
+`https://slsa.dev/provenance/v1`. Empty output means npm found no verified
+attestation for the package.
 
 ## Contributing
 

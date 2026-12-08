@@ -25,9 +25,9 @@ updates:
     # An entry that lists every update type stops version updates only, so a
     # security update for the package still opens a pull request.
     ignore:
-      # The type definitions follow the oldest Node.js major that
-      # engines.node allows, so a newer major would type-check APIs that
-      # Node lacks.
+      # Keep the type definitions on the oldest Node.js major that
+      # engines.node allows. A newer major would type-check APIs that Node
+      # lacks.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
       # OpenCode gives plugins its own @opentui/core, @opentui/solid and
@@ -61,8 +61,8 @@ updates:
           - "@opencode/*"
 
   # Actions and the reusable workflows pinned from actualyze-ai/oss-workflows.
-  # Every reference is pinned to a commit with its version in a comment, and
-  # Dependabot moves both. Dependabot treats each pinned workflow file as its
+  # Pin every reference to a commit with its version in a comment. Dependabot
+  # moves both. Dependabot treats each pinned workflow file as its
   # own dependency, so the oss-workflows group moves every pin to the same
   # commit in one pull request, which a maintainer merges after reading the
   # oss-workflows diff. Release approvers review oss-workflows before it is
