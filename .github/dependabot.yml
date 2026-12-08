@@ -82,18 +82,18 @@ updates:
     cooldown:
       default-days: 7
       exclude:
-        - "actualyze-ai/oss-workflows*"
+        - "actualyze-ai/oss-workflows/*"
     groups:
       oss-workflows:
         applies-to: version-updates
         patterns:
-          - "actualyze-ai/oss-workflows*"
+          - "actualyze-ai/oss-workflows/*"
       github-actions:
         applies-to: version-updates
         patterns:
           - "*"
         exclude-patterns:
-          - "actualyze-ai/oss-workflows*"
+          - "actualyze-ai/oss-workflows/*"
       github-actions-security:
         applies-to: security-updates
         patterns:
