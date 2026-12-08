@@ -124,7 +124,7 @@ beforeAll(async () => {
         init?.headers ?? (input instanceof Request ? input.headers : undefined),
       ).get("authorization") ?? "",
     );
-    const rewritten = `${mockURL}${parsed.pathname}${parsed.search}`;
+    const rewritten = `${mockURL}${parsed.pathname}${parsed.search}${parsed.hash}`;
     // A Request carries its own method, headers, and body.
     return realFetch(
       input instanceof Request ? new Request(rewritten, input) : rewritten,

@@ -59,7 +59,15 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { chmod, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -107,13 +115,37 @@ const SERVER_PORT = Number(process.env.SCOUT_HARNESS_PORT ?? 47931);
 const MOCK_PORT = Number(process.env.SCOUT_HARNESS_MOCK_PORT ?? 47932);
 const REFUSED_PORT = Number(process.env.SCOUT_HARNESS_REFUSED_PORT ?? 47933);
 
+const ROOT_ADVICE =
+  "Remove it or point SCOUT_HARNESS_DIR at a fresh directory.";
+
 /**
- * Create the scratch root as a private directory, or check an existing one.
- * The root sits at a fixed path in a shared temporary directory so that
- * separate script runs find the state file, so another user could create it
- * first: a root that is a symbolic link, not a directory, or owned by
- * another user is refused, and an owned one is narrowed to mode 0o700.
+ * Check the scratch root before anything in it is trusted. Resolves false
+ * when the root does not exist. The root sits at a fixed path in a shared
+ * temporary directory so that separate script runs find the state file, and
+ * another user could create that path first. A root that is a symbolic link,
+ * is not a directory, belongs to another user, or grants any permission to
+ * group or others is rejected with an error.
  */
+async function checkPrivateRoot() {
+  let stats;
+  try {
+    stats = await lstat(HARNESS);
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+  if (!stats.isDirectory())
+    throw new Error(`${HARNESS} is not a directory. ${ROOT_ADVICE}`);
+  if (typeof process.getuid === "function" && stats.uid !== process.getuid())
+    throw new Error(`${HARNESS} belongs to another user. ${ROOT_ADVICE}`);
+  if ((stats.mode & 0o077) !== 0)
+    throw new Error(
+      `${HARNESS} is accessible to other users (mode ${(stats.mode & 0o777).toString(8)}). ${ROOT_ADVICE}`,
+    );
+  return true;
+}
+
+/** Create the scratch root with mode 0700 when it is missing, then check it. */
 export async function ensurePrivateRoot() {
   await mkdir(path.dirname(HARNESS), { recursive: true });
   try {
@@ -121,16 +153,23 @@ export async function ensurePrivateRoot() {
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
   }
-  const stats = await lstat(HARNESS);
-  if (!stats.isDirectory())
-    throw new Error(
-      `${HARNESS} is not a directory; remove it or set SCOUT_HARNESS_DIR`,
-    );
-  if (typeof process.getuid === "function" && stats.uid !== process.getuid())
-    throw new Error(
-      `${HARNESS} belongs to another user; remove it or set SCOUT_HARNESS_DIR`,
-    );
-  if ((stats.mode & 0o077) !== 0) await chmod(HARNESS, 0o700);
+  await checkPrivateRoot();
+}
+
+/**
+ * Write `content` to `file` with mode 0600. The content goes to a new file
+ * created exclusively next to it and then replaces `file`, so the result is
+ * owner-only even when `file` existed with a wider mode.
+ */
+export async function writePrivateFile(file, content) {
+  const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(temporary, content, { flag: "wx", mode: 0o600 });
+    await rename(temporary, file);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
 }
 
 /** Every synthetic Actualyze key starts with this; real keys start with `aai_pat_`. */
@@ -573,7 +612,13 @@ export async function readActualyzeKey() {
   }
 }
 
+/**
+ * The state the last `start` wrote, or undefined when there is none. A
+ * scratch root that fails `checkPrivateRoot` rejects instead, so no caller
+ * acts on PIDs or credentials from a root it cannot trust.
+ */
 export async function readState() {
+  if (!(await checkPrivateRoot())) return undefined;
   try {
     return JSON.parse(await readFile(STATE_FILE, "utf8"));
   } catch {
@@ -664,7 +709,13 @@ export async function startHarness({
   actualyzeProbe,
   run,
 } = {}) {
-  const existing = await readState();
+  let existing;
+  try {
+    existing = await readState();
+  } catch (error) {
+    log(error.message);
+    return false;
+  }
   if (existing && (alive(existing.serverPid) || alive(existing.mockPid))) {
     log(`already running at ${existing.url}; run stop first`);
     return false;
@@ -740,10 +791,9 @@ export async function startHarness({
     recursive: true,
     mode: 0o700,
   });
-  await writeFile(
+  await writePrivateFile(
     path.join(PROJECT, ".opencode", "opencode.json"),
     `${JSON.stringify(harnessConfig(actualyze, { mockProbe, actualyzeProbe }), null, 2)}\n`,
-    { mode: 0o600 },
   );
 
   const password = randomBytes(24).toString("hex");

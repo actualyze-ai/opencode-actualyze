@@ -88,6 +88,7 @@ import {
   runEnv,
   startHarness,
   stopHarness,
+  writePrivateFile,
 } from "./live-harness.mjs";
 
 const PLUGIN_ID = "opencode-actualyze";
@@ -1013,7 +1014,7 @@ function stepLabel(step) {
 async function writeCliConfig(theme) {
   await ensurePrivateRoot();
   await mkdir(path.dirname(CLI_CONFIG), { recursive: true, mode: 0o700 });
-  await writeFile(
+  await writePrivateFile(
     CLI_CONFIG,
     `${JSON.stringify(
       {
@@ -1026,7 +1027,6 @@ async function writeCliConfig(theme) {
       null,
       2,
     )}\n`,
-    { mode: 0o600 },
   );
 }
 
