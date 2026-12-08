@@ -258,7 +258,7 @@ export async function ensurePrivateRoot() {
     }
   }
   throw new Error(
-    `${HARNESS} is still missing after its directories were created.`,
+    `${HARNESS} could not be created because an entry on its path does not resolve to a directory. ${PARENT_ADVICE}`,
   );
 }
 
