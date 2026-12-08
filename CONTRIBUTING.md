@@ -213,6 +213,18 @@ runs the scenario's steps. Then it waits for the harness server's catalog
 to settle and checks it against the v6 validator and the scenario's own
 catalog checks.
 
+No scenario covers the network path of startup discovery against a real
+host. The `startup` scenario starts with no key connected. No scenario's
+configuration has an entry with `probe: "actualyze"`, a
+`baseURL` and a `settings.apiKey` that startup discovers. The embedded
+E2E lane cannot cover it either, because startup never sends a request on
+an SDK-embedded host. Startup sends a request only on an OpenCode release
+inside `FOLD_VERSIONS` in `src/startup.ts`. Before a release or a
+change to `FOLD_VERSIONS`, check it by hand against such a release. Put that
+entry in a scratch project's `opencode.json` pointing at the Actualyze
+mock, run `opencode run --standalone -m actualyze/<model>` there as the
+first command and confirm that the mock receives the model list request.
+
 A scenario with `importKey` stores its synthetic key with
 `opencode auth import --standalone` instead, the way Actualyze Desktop's
 Persistent setup does. A scenario with `run: "desktop"` or `run: "atlas"`

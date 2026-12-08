@@ -1,35 +1,54 @@
 import {
-  existsSync,
   mkdtempSync,
   mkdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// `statSync` fails with EACCES for the one path a case names, so a
-// permission error can be simulated without changing file modes.
-const statControl = vi.hoisted(() => ({
+// Two controls over the `node:fs` calls startup makes. `fence` makes every
+// path outside the fixture root report missing, so the project walk never
+// reads the real parents of the temporary directory. `denied` makes
+// `statSync` fail with EACCES for one path, so a permission error can be
+// simulated without changing file modes.
+const fsControl = vi.hoisted(() => ({
+  fence: [] as string[],
   denied: undefined as string | undefined,
 }));
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
+  const outside = (input: unknown): boolean =>
+    fsControl.fence.length > 0 &&
+    typeof input === "string" &&
+    !fsControl.fence.some(
+      (fence) => input === fence || input.startsWith(fence + path.sep),
+    );
+  const missing = (input: unknown) =>
+    Object.assign(new Error(`no such file: ${String(input)}`), {
+      code: "ENOENT",
+    });
   const statSync = ((...args: Parameters<typeof actual.statSync>) => {
-    if (statControl.denied !== undefined && args[0] === statControl.denied)
+    if (fsControl.denied !== undefined && args[0] === fsControl.denied)
       throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    if (outside(args[0])) throw missing(args[0]);
     return actual.statSync(...args);
   }) as typeof actual.statSync;
-  return { ...actual, statSync, default: { ...actual, statSync } };
+  const readFileSync = ((...args: Parameters<typeof actual.readFileSync>) => {
+    if (outside(args[0])) throw missing(args[0]);
+    return actual.readFileSync(...args);
+  }) as typeof actual.readFileSync;
+  const realpathSync = Object.assign(
+    (...args: Parameters<typeof actual.realpathSync>) => {
+      if (outside(args[0])) throw missing(args[0]);
+      return actual.realpathSync(...args);
+    },
+    { native: actual.realpathSync.native },
+  ) as typeof actual.realpathSync;
+  const fenced = { statSync, readFileSync, realpathSync };
+  return { ...actual, ...fenced, default: { ...actual, ...fenced } };
 });
 import { ACTUALYZE_ENV, ACTUALYZE_PROBE_ID } from "../src/constants";
 import {
@@ -82,28 +101,15 @@ beforeEach(() => {
   plist = path.join(root, "managed", "ai.opencode.managed.plist");
   mkdirSync(path.join(cwd, ".opencode"), { recursive: true });
   mkdirSync(path.join(configHome, "opencode"), { recursive: true });
+  // The temporary directory can sit behind a symbolic link (`/var` on
+  // macOS), so both spellings of the fixture root are inside the fence.
+  fsControl.fence = [root, realpathSync(root)];
 });
 
 afterEach(() => {
-  statControl.denied = undefined;
+  fsControl.fence = [];
+  fsControl.denied = undefined;
   rmSync(root, { recursive: true, force: true });
-});
-
-// The project walk reads every parent of the fixtures up to the filesystem
-// root, so a config file in a parent of the temporary directory would
-// change every case. Fail early with the reason instead.
-beforeAll(() => {
-  let directory = os.tmpdir();
-  for (;;) {
-    for (const name of ["opencode.json", "opencode.jsonc", ".opencode"])
-      expect(
-        existsSync(path.join(directory, name)),
-        `${path.join(directory, name)} would be read by every case`,
-      ).toBe(false);
-    const parent = path.dirname(directory);
-    if (parent === directory) break;
-    directory = parent;
-  }
 });
 
 const HOST = { name: "cli", version: "2.4.6" };
@@ -156,38 +162,54 @@ describe("parseJsonc", () => {
     });
   });
 
+  // A failure is definite when jsonc-parser reports an error for the text
+  // too; startup then knows OpenCode rejects it.
   it.each([
-    ["an unterminated block comment after a complete object", '{"a": 1} /*'],
-    ["an empty document", ""],
-    ["a comma with no member before it", "{,}"],
-    ["a comma with no element before it", "[,]"],
-    ["two commas in a row", "[1,,]"],
-    ["text after the value", '{"a": 1} x'],
-    ["a byte order mark", '\ufeff{"a": 1}'],
-    ["a line separator in a line comment", '{"a": 1} // x\u2028'],
-    ["a __proto__ key", '{"__proto__": {"a": 1}}'],
-    ["a raw control character in a string", '{"a": "x\ty"}'],
-    ["a leading zero", '{"a": 01}'],
-    ["a single-quoted string", "{'a': 1}"],
-  ])("rejects %s", (_name, text) => {
-    expect(parseJsonc(text)).toEqual({ ok: false });
+    [
+      "an unterminated block comment after a complete object",
+      '{"a": 1} /*',
+      true,
+    ],
+    ["a comma with no member before it", "{,}", true],
+    ["a comma with no element before it", "[,]", true],
+    ["two commas in a row", "[1,,]", true],
+    ["text after the value", '{"a": 1} x', true],
+    ["a raw control character in a string", '{"a": "x\ty"}', true],
+    ["a leading zero", '{"a": 01}', true],
+    ["a single-quoted string", "{'a': 1}", true],
+    ["an empty document", "", false],
+    ["a byte order mark", '\ufeff{"a": 1}', false],
+    ["a line separator in a line comment", '{"a": 1} // x\u2028', false],
+    ["a __proto__ key", '{"__proto__": {"a": 1}}', false],
+    ["a number that overflows to infinity", '{"a": 1e999}', false],
+  ])("rejects %s", (_name, text, definite) => {
+    expect(parseJsonc(text)).toEqual({ ok: false, definite });
   });
 });
 
 describe("hostFoldMatches", () => {
   it.each([
-    [{ name: "cli", version: "2.4.5" }, true],
-    [{ name: "desktop", version: "2.4.6" }, true],
-    [{ name: "cli", version: "2.4.4" }, false],
-    [{ name: "cli", version: "2.4.7" }, false],
-    [{ name: "cli", version: "3.0.0" }, false],
-    [{ name: "cli", version: "2.4.6-beta.1" }, false],
-    [{ name: "cli", version: "unknown" }, false],
-    [{ name: "sdk", version: "2.4.6" }, false],
-    [{ name: "cli" }, false],
-    [undefined, false],
-  ])("given %j answers %s", (app, expected) => {
-    expect(hostFoldMatches(app)).toBe(expected);
+    [{ name: "cli", version: "2.4.5" }, {}, true],
+    [{ name: "cli-node", version: "2.4.6" }, {}, true],
+    [
+      { name: "desktop", version: "2.4.6" },
+      { OPENCODE_CLIENT: "desktop" },
+      true,
+    ],
+    [{ name: "", version: "2.4.6" }, { OPENCODE_CLIENT: "" }, true],
+    [{ name: "cli", version: "2.4.6" }, { OPENCODE_CLIENT: "acp" }, false],
+    [{ name: "desktop", version: "2.4.6" }, {}, false],
+    [{ name: "my-app", version: "2.4.6" }, {}, false],
+    [{ name: "sdk", version: "2.4.6" }, {}, false],
+    [{ name: "cli", version: "2.4.4" }, {}, false],
+    [{ name: "cli", version: "2.4.7" }, {}, false],
+    [{ name: "cli", version: "3.0.0" }, {}, false],
+    [{ name: "cli", version: "2.4.6-beta.1" }, {}, false],
+    [{ name: "cli", version: "unknown" }, {}, false],
+    [{ name: "cli" }, {}, false],
+    [undefined, {}, false],
+  ])("given %j in %j answers %s", (app, env, expected) => {
+    expect(hostFoldMatches(app, env)).toBe(expected);
   });
 });
 
@@ -245,7 +267,7 @@ describe("pathKind", () => {
   it("tells a missing path from one that cannot be checked", () => {
     expect(pathKind(path.join(root, "nothing"))).toBe("missing");
     expect(pathKind(cwd)).toBe("directory");
-    statControl.denied = cwd;
+    fsControl.denied = cwd;
     expect(pathKind(cwd)).toBe("unknown");
   });
 });
@@ -255,7 +277,9 @@ describe("substitute", () => {
     writeFileSync(path.join(cwd, "key.txt"), "from-file\n");
     const text =
       '{"baseURL": "https://{env:HOST}/openai/v1", "apiKey": "pre-{file:key.txt}"}';
-    expect(JSON.parse(substitute(text, cwd, { HOST: "h.example" }))).toEqual({
+    const result = substitute(text, cwd, { HOST: "h.example" });
+    expect(result.certain).toBe(true);
+    expect(JSON.parse(result.text)).toEqual({
       baseURL: "https://h.example/openai/v1",
       apiKey: "pre-from-file",
     });
@@ -264,17 +288,38 @@ describe("substitute", () => {
   it("substitutes a missing variable or an unreadable file as the empty string and leaves a token on a comment line alone", () => {
     const text =
       '{\n  // {file:nothing.txt}\n  "a": "{env:MISSING}", "b": "{file:nothing.txt}"\n}';
-    expect(parseJsonc(substitute(text, cwd, {}))).toEqual({
+    expect(parseJsonc(substitute(text, cwd, {}).text)).toEqual({
       ok: true,
       value: { a: "", b: "" },
     });
   });
 
-  it("escapes a value that would break the JSON on the second pass", () => {
-    const text = '{"a": "{env:P}"}';
-    expect(JSON.parse(substitute(text, cwd, { P: 'C:\\x "q"' }))).toEqual({
-      a: 'C:\\x "q"',
+  it("leaves a {file:} token from an environment value literal when the document holds none", () => {
+    writeFileSync(path.join(cwd, "url.txt"), BASE);
+    const value = `{file:${path.join(cwd, "url.txt")}}`;
+    expect(substitute('{"a": "{env:V}"}', cwd, { V: value })).toEqual({
+      text: `{"a": "${value}"}`,
+      certain: true,
     });
+    expect(
+      JSON.parse(
+        substitute('{"a": "{env:V}", "b": "{file:none}"}', cwd, { V: value })
+          .text,
+      ),
+    ).toEqual({ a: BASE, b: "" });
+  });
+
+  it("escapes a value on the second pass when the first one certainly fails to parse", () => {
+    const text = '{"a": "{env:P}"}';
+    const result = substitute(text, cwd, { P: 'C:\\x "q"' });
+    expect(result.certain).toBe(true);
+    expect(JSON.parse(result.text)).toEqual({ a: 'C:\\x "q"' });
+  });
+
+  it("is not certain which pass OpenCode uses when the first one fails only on text jsonc-parser may read differently", () => {
+    expect(substitute('{"a": "{env:P}"}', cwd, { P: 'x"\ufeff' }).certain).toBe(
+      false,
+    );
   });
 });
 
@@ -381,7 +426,7 @@ describe("readConfiguration", () => {
       overlayFile(PROJECT_ID, "opencode.jsonc"),
       `// overlay\n${JSON.stringify({
         providers: { actualyze: { settings: { baseURL: BASE } } },
-        disabled_providers: ["off"],
+        disabled_providers: ["off", "google-vertex-anthropic"],
       })}`,
     );
     write(overlayFile("another-project"), providerJSON("elsewhere", {}));
@@ -393,7 +438,7 @@ describe("readConfiguration", () => {
       }),
     );
     expect(readConfiguration(sources()).unfolded).toEqual(
-      new Set(["actualyze", "off", "azure", "other", "typed"]),
+      new Set(["actualyze", "off", "google-vertex", "azure", "other", "typed"]),
     );
   });
 
@@ -443,7 +488,7 @@ describe("readConfiguration", () => {
       path.dirname(overlayFile()),
       plist,
     ]) {
-      statControl.denied = denied;
+      fsControl.denied = denied;
       expect(readConfiguration(sources()).unfolded, denied).toBe("all");
     }
   });
@@ -514,7 +559,7 @@ describe("readConfiguredEntries", () => {
     ]);
   });
 
-  it("lets a later source override an earlier one key by key and carries the headers; a trailing comma is accepted", () => {
+  it("lets a later source override an earlier one key by key and carries the headers and accepts a trailing comma", () => {
     writeFileSync(
       path.join(configHome, "opencode", "opencode.json"),
       providerJSON(
@@ -543,14 +588,19 @@ describe("readConfiguredEntries", () => {
     ]);
   });
 
-  it("leaves out a provider named in disabled_providers by any document and the never-probed ids", () => {
+  it("leaves out a provider named in disabled_providers by any document, under its V1 name too, and the never-probed ids", () => {
     writeFileSync(
       path.join(configHome, "opencode", "opencode.json"),
-      JSON.stringify({ disabled_providers: ["actualyze"] }),
+      JSON.stringify({
+        disabled_providers: ["actualyze", "azure-cognitive-services"],
+      }),
     );
     const content = JSON.stringify({
       providers: {
         actualyze: {
+          settings: { baseURL: BASE, apiKey: "k", probe: ACTUALYZE_PROBE_ID },
+        },
+        azure: {
           settings: { baseURL: BASE, apiKey: "k", probe: ACTUALYZE_PROBE_ID },
         },
         vllm: {
@@ -686,6 +736,14 @@ describe("startup from the configuration files", () => {
           }),
         ),
     ],
+    [
+      "a later entry's body holds a number that overflows to infinity",
+      () =>
+        write(
+          path.join(cwd, ".opencode", "opencode.json"),
+          `{"providers": {"actualyze": {"settings": {"baseURL": "http://127.0.0.1:9/dot/v1"}, "body": {"n": 1e999}}}}`,
+        ),
+    ],
   ])("sends no request when %s", async (_name, arrange) => {
     write(path.join(cwd, "opencode.json"), actualyzeAt(BASE));
     arrange();
@@ -698,6 +756,29 @@ describe("startup from the configuration files", () => {
       discover,
     });
     expect(outcomes.map((o) => o.source)).toEqual(["skipped"]);
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  it("sends no request to a base URL that only a {file:} inside an environment value names", async () => {
+    write(path.join(cwd, "opencode.json"), actualyzeAt(BASE));
+    write(path.join(root, "url.txt"), "http://127.0.0.1:9/from-file/v1");
+    // OpenCode leaves this token literal, so the effective base URL is not
+    // an http(s) URL and there is nothing to discover.
+    write(
+      path.join(cwd, ".opencode", "opencode.json"),
+      providerJSON("actualyze", { baseURL: "{env:SCOUT_URL}" }),
+    );
+    const discover = vi.fn();
+    const outcomes = await startupDiscovery({
+      entries: readConfiguredEntries(
+        sources({ SCOUT_URL: `{file:${path.join(root, "url.txt")}}` }),
+      ),
+      store: createStore(),
+      state: createTransformState(),
+      timeoutMs: 5000,
+      discover,
+    });
+    expect(outcomes).toEqual([]);
     expect(discover).not.toHaveBeenCalled();
   });
 

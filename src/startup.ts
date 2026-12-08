@@ -108,16 +108,38 @@ function compareVersions(a: readonly number[], b: readonly number[]): number {
 }
 
 /**
+ * The `app.name` OpenCode's CLI server gives itself in a process with this
+ * environment (`packages/cli/src/server-process.ts`). It is
+ * `OPENCODE_CLIENT` when that is set, even to the empty string. Otherwise it
+ * is the build's `OPENCODE_ARTIFACT`, which is `cli` for the compiled
+ * binary and `cli-node` for the Node build.
+ */
+function cliAppNames(env: ConfigSources["env"]): readonly string[] {
+  const client = env["OPENCODE_CLIENT"];
+  return client !== undefined ? [client] : ["cli", "cli-node"];
+}
+
+/**
  * Whether the host's configuration fold is the one startup reproduces. That
  * needs an `app.version` that is a plain `major.minor.patch` release inside
- * `FOLD_VERSIONS` and an `app.name` other than the SDK's default `sdk`. An
- * embedded host can be configured through options the plugin cannot see.
- * The SDK leaves the version `unknown` unless the embedder sets one.
+ * `FOLD_VERSIONS`. It also needs the `app.name` the CLI server derives from
+ * this process's environment, because only the CLI server takes its
+ * configuration options from that environment. An SDK-embedded host takes
+ * them from its embedder, where the plugin cannot see them. It keeps the
+ * name its embedder chose (`sdk` by default).
+ *
+ * An embedder that deliberately reports the CLI's name and a version in
+ * range is not detected.
  */
-export function hostFoldMatches(app: unknown): boolean {
+export function hostFoldMatches(
+  app: unknown,
+  env: ConfigSources["env"],
+): boolean {
   if (typeof app !== "object" || app === null) return false;
   const { name, version } = app as { name?: unknown; version?: unknown };
-  if (name === "sdk" || typeof version !== "string") return false;
+  if (typeof name !== "string" || !cliAppNames(env).includes(name))
+    return false;
+  if (typeof version !== "string") return false;
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
   if (!match) return false;
   const parsed = [Number(match[1]), Number(match[2]), Number(match[3])];
@@ -213,11 +235,32 @@ function resolvePath(input: string): string | undefined {
   }
 }
 
-/** The result of `parseJsonc`. */
+/**
+ * The result of `parseJsonc`. A failure is `definite` when `jsonc-parser`
+ * also reports an error for the text, so OpenCode rejects it too.
+ */
 export type JsoncResult =
-  { readonly ok: true; readonly value: unknown } | { readonly ok: false };
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly definite: boolean };
 
 const MAX_DEPTH = 256;
+
+/**
+ * Characters `jsonc-parser` may treat differently from `parseJsonc`
+ * (Unicode whitespace, line and paragraph separators, the byte order mark,
+ * vertical tab and form feed). A grammar failure in text that holds one is
+ * not definite.
+ */
+const DOUBTFUL_CHARACTERS =
+  // Vertical tab and form feed are among them.
+  // eslint-disable-next-line no-control-regex
+  /[\u000b\u000c\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/u;
+
+class JsoncFailure extends Error {
+  constructor(readonly definite: boolean) {
+    super("invalid configuration text");
+  }
+}
 
 /**
  * Parse configuration text at least as strictly as OpenCode, which uses
@@ -229,13 +272,22 @@ const MAX_DEPTH = 256;
  * such as an unterminated comment, whitespace other than space, tab, line
  * feed and carriage return (a byte order mark among them), U+2028 and
  * U+2029 anywhere (`jsonc-parser` ends a line comment at them), a
- * `__proto__` key (which `jsonc-parser` assigns as the prototype) and
- * nesting deeper than 256.
+ * `__proto__` key (which `jsonc-parser` assigns as the prototype), a number
+ * that overflows to an infinite value (which `jsonc-parser` returns and
+ * OpenCode's schema then rejects) and nesting deeper than 256.
+ *
+ * Each grammar failure of the plain JSON-with-comments syntax is one
+ * `jsonc-parser` reports as well, unless the text holds a doubtful
+ * character, so it is `definite`. The other failures are not.
  */
 export function parseJsonc(text: string): JsoncResult {
   let i = 0;
+  const grammarIsDefinite = text.length > 0 && !DOUBTFUL_CHARACTERS.test(text);
   const fail = (): never => {
-    throw new SyntaxError("invalid configuration text");
+    throw new JsoncFailure(grammarIsDefinite);
+  };
+  const failIndefinitely = (): never => {
+    throw new JsoncFailure(false);
   };
   const skip = (): void => {
     for (;;) {
@@ -276,7 +328,7 @@ export function parseJsonc(text: string): JsoncResult {
     return JSON.parse(match[0]) as string;
   };
   const readValue = (depth: number): unknown => {
-    if (depth > MAX_DEPTH) fail();
+    if (depth > MAX_DEPTH) failIndefinitely();
     skip();
     const ch = text[i];
     if (ch === "{") {
@@ -291,7 +343,7 @@ export function parseJsonc(text: string): JsoncResult {
         skip();
         if (text[i] !== '"') fail();
         const key = readString();
-        if (key === "__proto__") fail();
+        if (key === "__proto__") failIndefinitely();
         skip();
         if (text[i] !== ":") fail();
         i += 1;
@@ -349,16 +401,27 @@ export function parseJsonc(text: string): JsoncResult {
     const match = numberToken.exec(text);
     if (!match) return fail();
     i = numberToken.lastIndex;
-    return Number(match[0]);
+    const number = Number(match[0]);
+    if (!Number.isFinite(number)) failIndefinitely();
+    return number;
   };
   try {
     const value = readValue(0);
     skip();
     if (i !== text.length) fail();
     return { ok: true, value };
-  } catch {
-    return { ok: false };
+  } catch (error) {
+    return {
+      ok: false,
+      definite: error instanceof JsoncFailure && error.definite,
+    };
   }
+}
+
+/** Substituted configuration text with whether OpenCode substitutes it the same way. */
+export interface Substituted {
+  readonly text: string;
+  readonly certain: boolean;
 }
 
 /**
@@ -366,13 +429,17 @@ export function parseJsonc(text: string): JsoncResult {
  * before parsing. A missing variable or an unreadable file becomes the
  * empty string. A file path is relative to `directory` (or `~/`). A token
  * on a `//` comment line is left alone. The first pass inserts raw values.
- * When the result does not parse, the second pass JSON-escapes them.
+ * When `jsonc-parser` reports an error for the result, OpenCode uses a
+ * second pass that JSON-escapes them. The result is `certain` when startup
+ * can tell which pass OpenCode uses. That holds when `parseJsonc` accepts
+ * the first pass, when its failure is definite or when both passes give
+ * the same text.
  */
 export function substitute(
   text: string,
   directory: string,
   env: ConfigSources["env"],
-): string {
+): Substituted {
   const withEnv = (escape: boolean): string =>
     text.replace(/\{env:([^}]+)\}/g, (_match, name: string) => {
       const value = env[name] ?? "";
@@ -409,14 +476,27 @@ export function substitute(
     }
     return out + input.slice(cursor);
   };
-  const raw = withFiles(withEnv(false));
-  if (!text.includes("{env:")) return raw;
-  return parseJsonc(raw).ok ? raw : withFiles(withEnv(true));
+  // OpenCode expands `{file:}` only when the document itself holds the
+  // token (`ConfigVariable.substitute`), so a `{file:}` inside an
+  // environment value stays literal in a document without one.
+  const expand = text.includes("{file:")
+    ? withFiles
+    : (input: string): string => input;
+  if (!text.includes("{env:")) return { text: expand(text), certain: true };
+  const raw = expand(withEnv(false));
+  const parsed = parseJsonc(raw);
+  if (parsed.ok) return { text: raw, certain: true };
+  const escaped = expand(withEnv(true));
+  return { text: escaped, certain: parsed.definite || escaped === raw };
 }
 
 interface ConfigDocument {
   readonly providers: Record<string, unknown>;
-  /** `disabled_providers`, which the host never lists. */
+  /**
+   * `disabled_providers`, which the host never lists. The IDs are migrated
+   * as OpenCode migrates them into `provider.use` deny policies
+   * (`ConfigNormalize.normalizePolicies`).
+   */
   readonly disabled: readonly string[];
   /**
    * The provider IDs of a V1 `provider` block, which OpenCode migrates into
@@ -580,14 +660,16 @@ function parseDocument(
   directory: string,
   env: ConfigSources["env"],
 ): ReadResult {
-  const result = parseJsonc(substitute(text, directory, env));
+  const substituted = substitute(text, directory, env);
+  if (!substituted.certain) return { kind: "invalid" };
+  const result = parseJsonc(substituted.text);
   // `ConfigNormalize` rejects a whole document only when its root is not an
   // object.
   if (!result.ok || !isPlainRecord(result.value)) return { kind: "invalid" };
   const parsed = result.value;
   const providers = isPlainRecord(parsed.providers) ? parsed.providers : {};
   const disabled = Array.isArray(parsed.disabled_providers)
-    ? parsed.disabled_providers.filter(isString)
+    ? parsed.disabled_providers.filter(isString).map(migratedProviderID)
     : [];
   const legacy = isPlainRecord(parsed.provider)
     ? Object.keys(parsed.provider).map(migratedProviderID)
@@ -756,7 +838,7 @@ export function readConfiguration(sources: ConfigSources): Configuration {
   );
 
   const documents: ConfigDocument[] = [];
-  let all = !hostFoldMatches(sources.app);
+  let all = !hostFoldMatches(sources.app, env);
   const affected = new Set<string>();
   const add = (result: ReadResult): void => {
     if (result.kind === "invalid") all = true;
