@@ -20,7 +20,7 @@ jobs:
       # Development-only OpenTUI native packages that bundle FFmpeg (MIT AND
       # LGPL-2.1-or-later at 0.9.13). The plugin does not ship them.
       # The action matches by name and ignores versions, so recheck the
-      # licenses whenever @opentui/core moves.
+      # licenses whenever any @opentui/core version in the lockfile changes.
       allow-dependencies-licenses: >-
         pkg:npm/%40opentui/core-darwin-arm64,
         pkg:npm/%40opentui/core-darwin-x64,
