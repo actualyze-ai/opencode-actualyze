@@ -110,7 +110,7 @@
     }
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.4",
+    "@eslint/js": "^10.0.1",
     "@opencode/plugin": "2.4.6",
     "@opencode/sdk": "2.4.6",
     "@opencode/theme": "2.4.6",
