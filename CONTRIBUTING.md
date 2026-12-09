@@ -216,6 +216,36 @@ runs the scenario's steps. Then it waits for the harness server's catalog
 to settle and checks it against the v6 validator and the scenario's own
 catalog checks.
 
+No scenario covers the network path of startup discovery against a real
+host. The `startup` scenario starts with no key connected. No scenario's
+configuration has an entry with `probe: "actualyze"`, a `baseURL` and a
+`settings.apiKey` that startup discovers. The embedded E2E lane cannot
+cover it either, because its host reports the SDK's default name `sdk`,
+which startup always refuses. Startup sends a request only on OpenCode
+2.4.5 or later (`FOLD_VERSIONS` in `src/startup.ts`). Before a release, or
+when OpenCode may have changed how it loads configuration, check it by
+hand against OpenCode 2.4.5 or later:
+
+1. Start the Actualyze mock with
+   `node scripts/live-harness.mjs start --actualyze-mock --fresh`. It
+   serves `team-coder`, a model no other provider has, for the key
+   `aai_pat_mock_ok` at `http://127.0.0.1:47932/openai/v1`.
+2. Make an empty scratch directory with its own `home`, `config`, `data`,
+   `cache` and `state` directories inside it, so nothing is stored yet.
+3. Write the project's `opencode.json` with `plugins: ["<repo>/dist"]` and
+   an `actualyze` entry whose `settings` hold that base URL, the key and
+   `probe: "actualyze"`.
+4. From the project, with `HOME` and the four `XDG_*` variables pointing
+   at those directories and `OPENCODE_CLIENT` unset, run
+   `opencode run --standalone -m actualyze/team-coder "Say hi"` as the
+   first command.
+
+The check passes when that first command resolves `actualyze/team-coder`
+instead of failing with an unknown model. No stored inventory or later
+refresh can supply the model before that command resolves it, so only
+startup discovery can have made it available. Run
+`node scripts/live-harness.mjs stop` afterwards.
+
 A scenario with `importKey` stores its synthetic key with
 `opencode auth import --standalone` instead, the way Actualyze Desktop's
 Persistent setup does. A scenario with `run: "desktop"` or `run: "atlas"`
