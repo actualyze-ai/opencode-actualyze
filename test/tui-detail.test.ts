@@ -29,6 +29,7 @@ import {
   wrapText,
   type Line,
 } from "../src/tui-detail";
+import { textWidth } from "../src/tui-list";
 import type { ModelRow, ProviderGroup } from "../src/tui-models";
 
 const NOW = Date.parse("2026-10-11T08:10:00.000Z");
@@ -726,6 +727,23 @@ describe("modelSummaryLine", () => {
     // A name that alone is too wide is cut; nothing else follows.
     expect(summary(priced(), 6)).toBe("Model…");
   });
+
+  // A trailing U+0600 would join the space of " · " after it and a leading
+  // U+093E the space before the line, so the drawn line would be narrower
+  // than measured.
+  it.each([
+    ["ends with a prepended mark", "Model One\u0600"],
+    ["starts with a spacing mark", "\u093eModel One"],
+  ])(
+    "draws a fitting name that %s without the joining character",
+    (_, name) => {
+      const expected =
+        "Model One · $0.15/$0.60 per 1M · 16K out · tools, reasoning";
+      const line = summary({ ...priced(), name }, expected.length);
+      expect(line).toBe(expected);
+      expect(textWidth(line)).toBe(expected.length);
+    },
+  );
 
   it("shows the context and says the price is not reported for an unpriced model", () => {
     expect(summary(model({ context: 131_072 }))).toMatch(

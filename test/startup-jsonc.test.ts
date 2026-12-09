@@ -157,7 +157,8 @@ const digits = (min: number, max: number): fc.Arbitrary<string> =>
     .map((list) => list.join(""));
 
 /**
- * A JSON number literal. Exponents stay within ±280 so no literal
+ * A JSON number literal: fixed edge cases, large integers and generated
+ * literals. Generated exponents stay within ±280, so no generated literal
  * overflows to an infinite value, which `parseJsonc` rejects by design.
  */
 const numberLiterals = fc.oneof(

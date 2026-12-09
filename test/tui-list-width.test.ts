@@ -153,5 +153,20 @@ describe("text cell widths", () => {
       expect(padText("\u0301abc", 5)).toBe("abc  ");
       expect(padText("\u0301abc", 5, "right")).toBe("  abc");
     });
+
+    it("should drop a long run of joining characters at either end", () => {
+      expect(cellText("\u0301".repeat(4000) + "a")).toBe("a");
+      expect(cellText("a" + "\u0600".repeat(4000))).toBe("a");
+    });
+  });
+
+  it.each([
+    ["an ASCII name", "llama-3.1-8b-instruct"],
+    ["a Devanagari conjunct", "क्षत्रिय"],
+    ["an emoji ZWJ sequence", "👨‍👩‍👧"],
+    ["a combining mark inside a word", "e\u0301clair"],
+    ["a flag", "🇯🇵"],
+  ])("should keep %s whole in a cell", (_, name) => {
+    expect(cellText(name)).toBe(name);
   });
 });
