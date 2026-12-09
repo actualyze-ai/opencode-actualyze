@@ -1,3 +1,4 @@
 # Published versions of opencode-actualyze that have no npm provenance, one
-# "<version> <reason>" per line. vuln-scan.yml fails on any other published
-# version without provenance. Every published version has provenance.
+# "<version> <reason>" per line, for example:
+# 1.2.3 published before trusted publishing
+# vuln-scan.yml fails on any other published version without provenance.
