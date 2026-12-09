@@ -394,11 +394,11 @@ against that entry's own base URL and nothing else, within
 `startupTimeoutMs` (5 seconds). So on OpenCode 2.4.5 or 2.4.6 a one-shot
 `opencode run -m <id>/<model>` and `opencode models` work as the first
 command of a start, on the background service and on a private server
-(`--standalone`), from the first start after install. A timeout or failure changes nothing. The start goes
-on and background discovery fills the models in later as before. The
-built-in `actualyze` provider is not covered when its key is a connected
-integration key with no config entry. It gets its models once loading
-finishes.
+(`--standalone`), from the first start after install. A timeout or failure
+changes nothing. The start goes on and background discovery fills the
+models in later as before. The built-in `actualyze` provider is not covered
+when its key is a connected integration key with no config entry. It gets
+its models once loading finishes.
 
 The plugin reads the configuration files in the order OpenCode 2.4.5 and
 2.4.6 merge them. The first is the global directory, which is
@@ -406,18 +406,17 @@ The plugin reads the configuration files in the order OpenCode 2.4.5 and
 `~/.config/opencode`. Then comes the file `OPENCODE_CONFIG` names. After
 it come `opencode.json` and `opencode.jsonc` in the project directory and
 each of its parents, then the `.opencode` directories of the same
-directories. Last
-come `OPENCODE_CONFIG_CONTENT` and the system directory
+directories. Last come `OPENCODE_CONFIG_CONTENT` and the system directory
 (`/Library/Application Support/opencode` on macOS, `/etc/opencode` on
 Linux). Project files are skipped when `OPENCODE_CONFIG_PROJECT_DISABLE`
 is `1` or `true`. Its alias `OPENCODE_DISABLE_PROJECT_CONFIG` counts only
 when `OPENCODE_CONFIG_PROJECT_DISABLE` is unset. A later source overrides
 an earlier one setting by setting. `{env:NAME}` and `{file:path}` are
 replaced anywhere in a document's text before it is parsed, a file path
-relative to that document's directory. As in OpenCode, `{file:path}` is
-replaced only in a document that holds the token itself, never in a value
-an environment variable supplies. Comments and trailing commas are
-accepted.
+relative to that document's directory. As in OpenCode, a `{file:path}`
+that an environment value supplies stays literal unless the original
+document already contains a `{file:` token. Comments and trailing commas
+are accepted.
 
 A key is sent at setup only when the plugin can establish that OpenCode
 will use that entry's base URL, key and probe. Otherwise the entry gets its
@@ -426,12 +425,13 @@ request is skipped for every entry in these cases:
 
 - OpenCode is not 2.4.5 or 2.4.6 by its reported version. How other
   releases merge configuration is unverified.
-- OpenCode does not report the name its CLI server gives itself in this
-  environment (`OPENCODE_CLIENT` when set, else `cli` or `cli-node`). Only
-  the CLI server takes its configuration from the environment the plugin
-  reads. A host embedded through the SDK can be configured in ways the
-  plugin cannot see. An embedder that deliberately reports the CLI's name
-  and a version in range is not detected.
+- OpenCode reports the name `sdk`, or not the name its CLI server gives
+  itself in this environment (`OPENCODE_CLIENT` when set, else `cli` or
+  `cli-node`). Only the CLI server takes its configuration from the
+  environment the plugin reads. A host embedded through the SDK can be
+  configured in ways the plugin cannot see. The name match is a heuristic,
+  not proof. A host that reports the CLI's derived name and a version in
+  range is accepted.
 - A macOS managed preferences profile (`ai.opencode.managed.plist`) is
   installed.
 - A config path cannot be checked, read or parsed. The plugin's parser is

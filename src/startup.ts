@@ -120,16 +120,17 @@ function cliAppNames(env: ConfigSources["env"]): readonly string[] {
 }
 
 /**
- * Whether the host's configuration fold is the one startup reproduces. That
- * needs an `app.version` that is a plain `major.minor.patch` release inside
- * `FOLD_VERSIONS`. It also needs the `app.name` the CLI server derives from
- * this process's environment, because only the CLI server takes its
- * configuration options from that environment. An SDK-embedded host takes
- * them from its embedder, where the plugin cannot see them. It keeps the
- * name its embedder chose (`sdk` by default).
+ * Whether the host's configuration fold is likely the one startup
+ * reproduces. That needs an `app.version` that is a plain
+ * `major.minor.patch` release inside `FOLD_VERSIONS`. It also needs the
+ * `app.name` the CLI server derives from this process's environment,
+ * because only the CLI server takes its configuration options from that
+ * environment. An SDK-embedded host takes them from its embedder, where the
+ * plugin cannot see them. It keeps the name its embedder chose, `sdk` by
+ * default, which is never accepted.
  *
- * An embedder that deliberately reports the CLI's name and a version in
- * range is not detected.
+ * The name match is a heuristic, not proof. A host that reports the CLI's
+ * derived name and a version in range is accepted.
  */
 export function hostFoldMatches(
   app: unknown,
@@ -137,8 +138,8 @@ export function hostFoldMatches(
 ): boolean {
   if (typeof app !== "object" || app === null) return false;
   const { name, version } = app as { name?: unknown; version?: unknown };
-  if (typeof name !== "string" || !cliAppNames(env).includes(name))
-    return false;
+  if (typeof name !== "string" || name === "sdk") return false;
+  if (!cliAppNames(env).includes(name)) return false;
   if (typeof version !== "string") return false;
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
   if (!match) return false;

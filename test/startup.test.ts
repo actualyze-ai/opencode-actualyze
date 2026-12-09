@@ -201,6 +201,7 @@ describe("hostFoldMatches", () => {
     [{ name: "desktop", version: "2.4.6" }, {}, false],
     [{ name: "my-app", version: "2.4.6" }, {}, false],
     [{ name: "sdk", version: "2.4.6" }, {}, false],
+    [{ name: "sdk", version: "2.4.6" }, { OPENCODE_CLIENT: "sdk" }, false],
     [{ name: "cli", version: "2.4.4" }, {}, false],
     [{ name: "cli", version: "2.4.7" }, {}, false],
     [{ name: "cli", version: "3.0.0" }, {}, false],
@@ -296,7 +297,7 @@ describe("substitute", () => {
 
   it("leaves a {file:} token from an environment value literal when the document holds none", () => {
     writeFileSync(path.join(cwd, "url.txt"), BASE);
-    const value = `{file:${path.join(cwd, "url.txt")}}`;
+    const value = "{file:url.txt}";
     expect(substitute('{"a": "{env:V}"}', cwd, { V: value })).toEqual({
       text: `{"a": "${value}"}`,
       certain: true,
