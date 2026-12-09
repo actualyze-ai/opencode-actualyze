@@ -187,6 +187,7 @@ function parseReport(result: ScriptResult): CapabilityReport {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(
       `failed to parse report JSON (${message}); stderr: ${result.stderr}`,
+      { cause: error },
     );
   }
   if (

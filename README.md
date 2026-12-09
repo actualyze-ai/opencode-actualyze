@@ -1002,7 +1002,7 @@ Values that are not numbers are ignored and the default applies.
 
 ### Running from a checkout
 
-Building needs Node.js 24 or later.
+Building needs Node.js 24.11 or a later 24.x release, or Node.js 26 or later.
 
 ```bash
 git clone https://github.com/actualyze-ai/opencode-actualyze.git

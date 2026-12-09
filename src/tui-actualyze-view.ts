@@ -1731,6 +1731,9 @@ async function enterKey(session: Session): Promise<void> {
   let saving: Promise<SaveOutcome>;
   {
     const key = entered.trim();
+    // The async frame stays alive until the save settles, so it drops its
+    // reference to the raw answer here. Only the trimmed key goes to the save.
+    // eslint-disable-next-line no-useless-assignment
     entered = undefined;
     if (key === "") {
       await show(session);

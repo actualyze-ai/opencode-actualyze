@@ -163,7 +163,9 @@ async function loadApiKey(keyFile) {
     fileContents = await readFile(resolvedPath, "utf8");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`could not read API key from ${resolvedPath}: ${message}`);
+    throw new Error(`could not read API key from ${resolvedPath}: ${message}`, {
+      cause: error,
+    });
   }
   return validatedApiKey(fileContents, `API key file ${resolvedPath}`);
 }
@@ -279,6 +281,7 @@ async function getJson(baseUrl, resource, apiKey) {
       const identifier = safeTransportErrorIdentifier(error, apiKey);
       throw new Error(
         `GET ${resource} failed before receiving a response${identifier ? ` (${identifier})` : ""}`,
+        { cause: error },
       );
     }
 

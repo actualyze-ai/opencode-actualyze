@@ -8,14 +8,14 @@
  * - beforeEach: resets mockFetch + silences console.warn
  * - afterEach: restores all mocks
  */
-import { vi, beforeEach, afterEach } from "vitest";
+import { vi, beforeEach, afterEach, type Mock } from "vitest";
 
-export const mockFetch = vi.fn();
+export const mockFetch: Mock = vi.fn();
 global.fetch = mockFetch;
 
 // Expose on globalThis so test files can import from setup or reference directly
 declare global {
-  var mockFetch: ReturnType<typeof vi.fn>;
+  var mockFetch: Mock;
 }
 globalThis.mockFetch = mockFetch;
 
