@@ -1,6 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
+  cellText,
   fitText,
   padText,
   sanitizeInline,
@@ -8,10 +9,25 @@ import {
   textWidth,
 } from "../src/tui-list";
 
+const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The graphemes of `value`, as the terminal groups them. */
+function graphemes(value: string): string[] {
+  return Array.from(SEGMENTER.segment(value), ({ segment }) => segment);
+}
+
+// Characters that join the grapheme next to them: joiners, combining and
+// spacing marks and a variation selector join the one before, and a
+// prepended concatenation mark (U+0600) joins the one after.
+const extenders = fc.array(
+  fc.constantFrom("\u200d", "\u200c", "\u093e", "\u0301", "\ufe0f", "\u0600"),
+  { minLength: 1, maxLength: 3 },
+);
+
 // Server-supplied names can hold any code point, so the cell helpers are
 // checked over arbitrary text, printable graphemes (wide CJK, emoji
 // sequences, combining marks) and characters chosen to break a line.
-const text = fc.oneof(
+const core = fc.oneof(
   fc.string({ unit: "binary", maxLength: 30 }),
   fc.string({ unit: "grapheme", maxLength: 15 }),
   fc
@@ -27,6 +43,8 @@ const text = fc.oneof(
         "\u0301",
         "\ufe0f",
         "\u200d",
+        "\u0600",
+        "\u093e",
         "\t",
         "\n",
         "\u0085",
@@ -42,6 +60,17 @@ const text = fc.oneof(
     .map((parts) => parts.join("")),
 );
 
+// Half the samples start or end with characters that join a neighbor.
+const text = fc.oneof(
+  core,
+  fc
+    .tuple(fc.option(extenders), core, fc.option(extenders))
+    .map(
+      ([lead, middle, trail]) =>
+        (lead ?? []).join("") + middle + (trail ?? []).join(""),
+    ),
+);
+
 const BREAKING = /[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/u;
 
 describe("text cell widths", () => {
@@ -49,6 +78,18 @@ describe("text cell widths", () => {
     fc.assert(
       fc.property(text, (value) => {
         expect(sanitizeInline(value)).not.toMatch(BREAKING);
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it("should keep a cell's text apart from a space on either side", () => {
+    fc.assert(
+      fc.property(text, (value) => {
+        const cell = cellText(value);
+        expect(sanitizeInline(value)).toContain(cell);
+        expect(graphemes(` ${cell}`)[0]).toBe(" ");
+        expect(graphemes(`${cell} `).at(-1)).toBe(" ");
       }),
       { numRuns: 300 },
     );
@@ -74,7 +115,7 @@ describe("text cell widths", () => {
           const width = Math.max(0, Math.floor(columns));
           const cell = fitText(value, columns);
           expect(textWidth(cell)).toBeLessThanOrEqual(width);
-          const safe = sanitizeInline(value);
+          const safe = cellText(value);
           if (width > 0 && textWidth(safe) <= width) expect(cell).toBe(safe);
         },
       ),
@@ -96,5 +137,21 @@ describe("text cell widths", () => {
       ),
       { numRuns: 300 },
     );
+  });
+
+  describe("when a name starts or ends with a joining character", () => {
+    it("should drop a leading joiner and spacing mark that would join the padding", () => {
+      expect(padText("\u200d\u093e", 2, "right")).toBe("  ");
+      expect(padText("\u200d\u093e", 2, "left")).toBe("  ");
+    });
+
+    it("should drop a trailing prepended mark that would join the padding", () => {
+      expect(padText("\u0600", 2)).toBe("  ");
+    });
+
+    it("should keep the rest of a name after a leading combining mark", () => {
+      expect(padText("\u0301abc", 5)).toBe("abc  ");
+      expect(padText("\u0301abc", 5, "right")).toBe("  abc");
+    });
   });
 });

@@ -13,8 +13,8 @@ function reference(text: string): { value: unknown; errors: ParseError[] } {
 }
 
 /**
- * An accepted text parses without jsonc-parser errors to the same value,
- * and a definite failure is one jsonc-parser reports too. `parseJsonc`
+ * An accepted text parses without jsonc-parser errors to the same value.
+ * A definite failure is one jsonc-parser reports too. `parseJsonc`
  * reports failures in its result, so a throw also fails the property.
  */
 function agreesWithReference(text: string): void {
@@ -63,9 +63,14 @@ function hasProtoKey(value: unknown): boolean {
   return false;
 }
 
+// `parseJsonc` rejects a raw U+2028 or U+2029 anywhere, strings included,
+// and JSON.stringify leaves both unescaped.
 const jsonValues = fc
-  .jsonValue({ maxDepth: 4 })
-  .filter((value) => !hasProtoKey(value));
+  .jsonValue({ maxDepth: 4, stringUnit: "binary" })
+  .filter(
+    (value) =>
+      !hasProtoKey(value) && !/[\u2028\u2029]/u.test(JSON.stringify(value)),
+  );
 
 /**
  * Serialize `value`, drawing the trivia between tokens and whether each
@@ -111,6 +116,124 @@ const documents = jsonValues.chain((value) =>
       return { value, text };
     }),
 );
+
+/** Four hex digits for `code`, each upper or lower case. */
+const hexEscape = fc
+  .tuple(
+    fc.oneof(
+      fc.integer({ min: 0, max: 0xffff }),
+      // Surrogate halves, alone or in pairs.
+      fc.integer({ min: 0xd800, max: 0xdfff }),
+    ),
+    fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+  )
+  .map(
+    ([code, upper]) =>
+      "\\u" +
+      Array.from(code.toString(16).padStart(4, "0"), (digit, index) =>
+        upper[index] ? digit.toUpperCase() : digit,
+      ).join(""),
+  );
+
+/** A JSON string literal mixing raw characters with every kind of escape. */
+const stringLiterals = fc
+  .array(
+    fc.oneof(
+      fc
+        .string({ unit: "binary", minLength: 1, maxLength: 1 })
+        // JSON forbids raw control characters, quotes and backslashes here,
+        // and parseJsonc rejects U+2028 and U+2029 by design.
+        .filter((ch) => ch >= " " && !/["\\\u2028\u2029]/u.test(ch)),
+      fc.constantFrom('\\"', "\\\\", "\\/", "\\b", "\\f", "\\n", "\\r", "\\t"),
+      hexEscape,
+    ),
+    { maxLength: 8 },
+  )
+  .map((parts) => `"${parts.join("")}"`);
+
+const digits = (min: number, max: number): fc.Arbitrary<string> =>
+  fc
+    .array(fc.integer({ min: 0, max: 9 }), { minLength: min, maxLength: max })
+    .map((list) => list.join(""));
+
+/**
+ * A JSON number literal. Exponents stay within ±280 so no literal
+ * overflows to an infinite value, which `parseJsonc` rejects by design.
+ */
+const numberLiterals = fc.oneof(
+  fc.constantFrom(
+    "-0",
+    "-0.0",
+    "1E5",
+    "1e+308",
+    "5e-324",
+    "-1.5e-7",
+    "9007199254740993",
+    "-9007199254740993",
+  ),
+  fc.bigInt({ min: 2n ** 53n, max: 10n ** 25n }).map(String),
+  fc
+    .record({
+      sign: fc.constantFrom("", "-"),
+      int: fc.oneof(
+        fc.constant("0"),
+        fc
+          .tuple(fc.integer({ min: 1, max: 9 }), digits(0, 20))
+          .map(([lead, rest]) => `${lead}${rest}`),
+      ),
+      frac: fc.option(digits(1, 20), { nil: undefined }),
+      exp: fc.option(
+        fc.record({
+          e: fc.constantFrom("e", "E"),
+          sign: fc.constantFrom("", "+", "-"),
+          value: fc.integer({ min: 0, max: 280 }),
+        }),
+        { nil: undefined },
+      ),
+    })
+    .map(
+      ({ sign, int, frac, exp }) =>
+        sign +
+        int +
+        (frac === undefined ? "" : `.${frac}`) +
+        (exp === undefined ? "" : `${exp.e}${exp.sign}${exp.value}`),
+    ),
+);
+
+/**
+ * JSON text written token by token: escaped strings, number literals and
+ * objects whose keys come from a tiny set, so a key often repeats with a
+ * different value and the escaped `\u0061` collides with `a`.
+ */
+const literalDocuments = fc.letrec<{ value: string }>((tie) => ({
+  value: fc.oneof(
+    { maxDepth: 3, depthSize: "small", withCrossShrink: true },
+    stringLiterals,
+    numberLiterals,
+    fc.constantFrom("true", "false", "null"),
+    fc
+      .tuple(fc.array(tie("value"), { maxLength: 4 }), fc.boolean())
+      .map(([items, comma]) =>
+        items.length === 0 ? "[]" : `[${items.join(", ")}${comma ? "," : ""}]`,
+      ),
+    fc
+      .tuple(
+        fc.array(
+          fc.tuple(
+            fc.constantFrom('"a"', '"b"', '"\\u0061"', '"A"', '""'),
+            tie("value"),
+          ),
+          { maxLength: 5 },
+        ),
+        fc.boolean(),
+      )
+      .map(([pairs, comma]) =>
+        pairs.length === 0
+          ? "{}"
+          : `{${pairs.map(([key, item]) => `${key}: ${item}`).join(", ")}${comma ? "," : ""}}`,
+      ),
+  ),
+})).value;
 
 /** Fragments that break or bend the grammar when inserted anywhere. */
 const fragments = fc.constantFrom(
@@ -228,7 +351,7 @@ const anyText = fc.oneof(
 // ── Properties ──────────────────────────────────────────────────────────
 
 describe("parseJsonc against jsonc-parser", () => {
-  it("should accept every JSON value written with comments, whitespace and trailing commas, and give that value", () => {
+  it("should preserve values in JSON with comments and trailing commas", () => {
     fc.assert(
       fc.property(documents, ({ value, text }) => {
         // JSON.stringify writes -0 as 0, so compare with the round trip.
@@ -240,6 +363,39 @@ describe("parseJsonc against jsonc-parser", () => {
       }),
       { numRuns: 300 },
     );
+  });
+
+  it("should accept escapes, duplicate keys and number literals with the reference value", () => {
+    fc.assert(
+      fc.property(literalDocuments, (text) => {
+        expect(parseJsonc(text).ok).toBe(true);
+        agreesWithReference(text);
+      }),
+      { numRuns: 300 },
+    );
+  });
+
+  it.each([
+    [String.raw`{"a":1,"\u0061":2}`, { a: 2 }],
+    ["-0", -0],
+    ["1e308", 1e308],
+    ["9007199254740993", 9007199254740992],
+  ])("should accept %s with the reference value", (text, expected) => {
+    expect(parseJsonc(text)).toStrictEqual({ ok: true, value: expected });
+    agreesWithReference(text);
+  });
+
+  // The root value is read at depth 0 and a value deeper than 256 fails,
+  // so 256 nested arrays can hold a scalar and 257 cannot.
+  it("should accept a scalar nested in 256 arrays", () => {
+    const text = `${"[".repeat(256)}1${"]".repeat(256)}`;
+    expect(parseJsonc(text).ok).toBe(true);
+    agreesWithReference(text);
+  });
+
+  it("should reject a scalar nested in 257 arrays as not definite", () => {
+    const text = `${"[".repeat(257)}1${"]".repeat(257)}`;
+    expect(parseJsonc(text)).toStrictEqual({ ok: false, definite: false });
   });
 
   it("should agree with jsonc-parser on mutated documents", () => {
