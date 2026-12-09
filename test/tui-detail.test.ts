@@ -1014,7 +1014,9 @@ describe("modelEvidenceLines", () => {
       text(
         modelEvidenceLines(group(), model(origin ? { origin } : {}), 72),
       ).join("\n"),
-    ).toMatch(new RegExp(`Origin +${words.replace(/[.;]/g, "\\$&")}`));
+    ).toMatch(
+      new RegExp(`Origin +${words.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}`),
+    );
   });
 
   it("lists every conflict and omits the probe line without probes", () => {
