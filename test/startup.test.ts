@@ -205,6 +205,7 @@ describe("hostFoldMatches", () => {
     [{ name: "sdk", version: "2.4.6" }, { OPENCODE_CLIENT: "sdk" }, false],
     [{ name: "cli", version: "2.4.7" }, {}, true],
     [{ name: "cli", version: "2.4.4" }, {}, false],
+    [{ name: "cli", version: "unknown" }, {}, false],
     [{ name: "cli" }, {}, false],
     [undefined, {}, false],
   ])("given %j in %j answers %s", (app, env, expected) => {

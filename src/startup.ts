@@ -68,9 +68,10 @@ export interface ConfiguredEntry {
   readonly headers?: Readonly<Record<string, string>>;
   /**
    * The base URL, key and probe are the ones OpenCode's effective
-   * configuration will have. An entry is confirmed unless a source the
-   * plugin cannot fold could set its base URL, key or probe. Only a
-   * confirmed entry is discovered.
+   * configuration will have under the configuration rules of 2.4.5 and
+   * 2.4.6, which later releases are assumed to follow. An entry is
+   * confirmed unless a source the plugin cannot fold could set its base
+   * URL, key or probe. Only a confirmed entry is discovered.
    */
   readonly confirmed: boolean;
 }

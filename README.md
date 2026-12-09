@@ -425,9 +425,10 @@ document already contains a `{file:` token. Comments and trailing commas
 are accepted.
 
 A key is sent at setup only when the plugin can establish that OpenCode
-will use that entry's base URL, key and probe. Otherwise the entry gets its
-stored inventory at once and its models once loading finishes. The
-request is skipped for every entry in these cases:
+will use that entry's base URL, key and probe under the configuration rules
+of OpenCode 2.4.5 and 2.4.6, which later releases are assumed to follow.
+Otherwise the entry gets its stored inventory at once and its models once
+loading finishes. The request is skipped for every entry in these cases:
 
 - OpenCode reports a version older than 2.4.5, a pre-release of 2.4.5 or
   no version it can compare, such as `unknown` or `local`.
