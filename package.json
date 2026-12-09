@@ -136,7 +136,8 @@
     "@opencode/util": {
       "cross-spawn": "^7.1.1",
       "glob": "^14.0.6",
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.8",
+      "tar": "^8.1.5"
     },
     "@opencode/simulation": {
       "ws": "^8.23.0"
