@@ -728,9 +728,8 @@ describe("modelSummaryLine", () => {
     expect(summary(priced(), 6)).toBe("Model…");
   });
 
-  // A trailing U+0600 would join the space of " · " after it and a leading
-  // U+093E the space before the line, so the drawn line would be narrower
-  // than measured.
+  // A trailing U+0600 would attach to the space of " · " after it and a
+  // leading U+093E to the space before the line. The preview drops both.
   it.each([
     ["ends with a prepended mark", "Model One\u0600"],
     ["starts with a spacing mark", "\u093eModel One"],

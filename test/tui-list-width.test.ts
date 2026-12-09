@@ -164,7 +164,7 @@ describe("text cell widths", () => {
     ["an ASCII name", "llama-3.1-8b-instruct"],
     ["a Devanagari conjunct", "क्षत्रिय"],
     ["an emoji ZWJ sequence", "👨‍👩‍👧"],
-    ["a combining mark inside a word", "e\u0301clair"],
+    ["combining marks inside and at the end of a word", "e\u0301clair\u0301"],
     ["a flag", "🇯🇵"],
   ])("should keep %s whole in a cell", (_, name) => {
     expect(cellText(name)).toBe(name);
