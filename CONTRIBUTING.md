@@ -854,6 +854,7 @@ opencode-actualyze/
     ├── codeql.yml            # Pull request, merge group, main, weekly → CodeQL
     ├── dependency-review.yml # Pull request, merge group → dependency review
     ├── scorecard.yml         # main, weekly → OpenSSF Scorecard
+    ├── vuln-scan.yml         # Daily, by hand → dependency audit, signatures, provenance
     └── release.yml           # Tag → check, compile, npm publish, GitHub Release
 ```
 
@@ -894,6 +895,21 @@ name).
   LGPL-2.1-or-later. `lightningcss` and its `lightningcss-<platform>`
   packages are MPL-2.0 and come with vite, which the test runner uses. Both
   sets are development dependencies the plugin does not ship.
+
+`vuln-scan.yml` runs daily on `main` and can be started by hand. It audits
+the whole dependency tree including development dependencies. A run fails
+on any advisory of moderate or higher severity that
+`.github/audit-exceptions.txt` does not except, when npm cannot produce a
+complete report, or when a line in that file is malformed, has expired or
+expires more than 90 days after the run. The oss-workflows README section
+[Audit exceptions](https://github.com/actualyze-ai/oss-workflows#audit-exceptions)
+says which advisories may be excepted. The scan also verifies the registry
+signatures of the installed dependencies. It checks npm's registry metadata
+for a provenance attestation on every published version of this package,
+apart from the versions `.github/provenance-baseline.txt` lists. A failed
+signature or provenance check fails the run too. A failed scheduled run
+opens or updates a `vuln-scan` issue. Pull requests do not
+run this audit.
 
 ## Releasing
 

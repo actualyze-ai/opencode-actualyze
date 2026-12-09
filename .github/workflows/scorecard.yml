@@ -12,7 +12,7 @@ permissions: {}
 jobs:
   scorecard:
     name: scorecard
-    uses: actualyze-ai/oss-workflows/.github/workflows/scorecard.yml@9a9312da0904398522c8f9b26b166588afe6e1f1 # v1.1.1
+    uses: actualyze-ai/oss-workflows/.github/workflows/scorecard.yml@a6b9bf776f63de7c3a3c487eff19053056b33afe # v2.0.0
     permissions:
       actions: read
       contents: read
