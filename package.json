@@ -95,7 +95,7 @@
     "url": "git+https://github.com/actualyze-ai/opencode-actualyze.git"
   },
   "dependencies": {
-    "string-width": "7.2.0"
+    "string-width": "9.0.0"
   },
   "peerDependencies": {
     "@opentui/core": ">=0.5.17 <1",
