@@ -11,7 +11,9 @@ import {
   DEFAULT_REFRESH_INTERVAL_MS,
   DEFAULT_STARTUP_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
+  LEGACY_STORAGE_PREFIX,
   loadPersisted,
+  PERSISTED_VERSION,
   readOptions,
   readPersisted,
   REPLACEMENT_WAIT_MS,
@@ -20,6 +22,7 @@ import {
   type HostEvent,
   type PersistedBinding,
   type RefresherHost,
+  type StorageLike,
 } from "../src/refresher";
 import {
   createStore,
@@ -1739,7 +1742,8 @@ describe("persistence", () => {
 
   it.each([
     ["a mismatched storage key", `${STORAGE_PREFIX}${"c".repeat(64)}`, {}],
-    ["an unknown version", undefined, { version: 2 }],
+    ["the previous version", undefined, { version: 1 }],
+    ["a future version", undefined, { version: PERSISTED_VERSION + 1 }],
     ["a raw credential", undefined, { credential: "sk-live-123" }],
     [
       "a malformed inventory",
@@ -1755,27 +1759,114 @@ describe("persistence", () => {
     ).toBeUndefined();
   });
 
-  it("seeds valid entries and removes malformed ones", async () => {
-    const removed: string[] = [];
-    const store = createStore();
-    await loadPersisted(
-      {
-        scan: async () => ({
-          entries: [
-            {
-              key: `${STORAGE_PREFIX}${binding.key}`,
-              value: toPersisted(binding),
-            },
-            { key: `${STORAGE_PREFIX}junk`, value: { version: 1 } },
-          ],
-        }),
-        remove: async (key) => {
-          removed.push(key);
-        },
+  /** In-memory plugin storage that pages by key, as the host's does. */
+  function memoryStorage(entries: Record<string, unknown>) {
+    const data = new Map(Object.entries(entries));
+    const storage: StorageLike = {
+      scan: async ({ prefix, after, limit = 100 }) => {
+        const keys = [...data.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .filter((key) => after === undefined || key > after)
+          .sort();
+        const page = keys.slice(0, limit);
+        return {
+          entries: page.map((key) => ({ key, value: data.get(key) })),
+          ...(keys.length > limit ? { next: page[page.length - 1] } : {}),
+        };
       },
-      store,
-    );
+      remove: async (key) => {
+        data.delete(key);
+      },
+    };
+    return { storage, keys: () => [...data.keys()].sort() };
+  }
+
+  it("stores under a prefix that releases reading the legacy prefix never see", () => {
+    expect(LEGACY_STORAGE_PREFIX).toBe("binding/");
+    expect(STORAGE_PREFIX.startsWith(LEGACY_STORAGE_PREFIX)).toBe(false);
+    expect(LEGACY_STORAGE_PREFIX.startsWith(STORAGE_PREFIX)).toBe(false);
+  });
+
+  it("seeds valid entries and removes malformed ones", async () => {
+    const { storage, keys } = memoryStorage({
+      [`${STORAGE_PREFIX}${binding.key}`]: toPersisted(binding),
+      [`${STORAGE_PREFIX}junk`]: { version: PERSISTED_VERSION },
+    });
+    const store = createStore();
+    await loadPersisted(storage, store);
     expect(store.served(binding.key)).toBeDefined();
-    expect(removed).toEqual([`${STORAGE_PREFIX}junk`]);
+    expect(keys()).toEqual([`${STORAGE_PREFIX}${binding.key}`]);
+  });
+
+  it("removes every legacy entry without seeding any", async () => {
+    // A complete version-1 binding as an earlier release wrote it, a
+    // version-2 binding under the legacy prefix, and junk.
+    const previous = { ...binding, key: "d".repeat(64) };
+    const misplaced = { ...binding, key: "e".repeat(64) };
+    const { storage, keys } = memoryStorage({
+      [`${LEGACY_STORAGE_PREFIX}${previous.key}`]: {
+        ...toPersisted(previous),
+        version: 1,
+      },
+      [`${LEGACY_STORAGE_PREFIX}${misplaced.key}`]: toPersisted(misplaced),
+      [`${LEGACY_STORAGE_PREFIX}junk`]: { version: 1 },
+      [`${STORAGE_PREFIX}${binding.key}`]: toPersisted(binding),
+    });
+    const store = createStore();
+    await loadPersisted(storage, store);
+    expect(store.served(previous.key)).toBeUndefined();
+    expect(store.served(misplaced.key)).toBeUndefined();
+    expect(store.served(binding.key)).toBeDefined();
+    expect(keys()).toEqual([`${STORAGE_PREFIX}${binding.key}`]);
+  });
+
+  it("seeds and cleans up current entries when the legacy scan fails", async () => {
+    const { storage, keys } = memoryStorage({
+      [`${STORAGE_PREFIX}${binding.key}`]: toPersisted(binding),
+      [`${STORAGE_PREFIX}junk`]: { version: PERSISTED_VERSION },
+      [`${LEGACY_STORAGE_PREFIX}${"d".repeat(64)}`]: { version: 1 },
+    });
+    const failing: StorageLike = {
+      ...storage,
+      scan: (options) =>
+        options.prefix === LEGACY_STORAGE_PREFIX
+          ? Promise.reject(new Error("storage unavailable"))
+          : storage.scan(options),
+    };
+    const store = createStore();
+    await expect(loadPersisted(failing, store)).resolves.toBeUndefined();
+    expect(store.served(binding.key)).toBeDefined();
+    // The legacy entry stays until a later load can scan it.
+    expect(keys()).toEqual([
+      `${LEGACY_STORAGE_PREFIX}${"d".repeat(64)}`,
+      `${STORAGE_PREFIX}${binding.key}`,
+    ]);
+  });
+
+  it("keeps the newest 128 entries across scan pages and removes the rest", async () => {
+    const entries: Record<string, unknown> = {};
+    const bindings: Binding[] = [];
+    for (let index = 0; index < 130; index += 1) {
+      const each: Binding = {
+        ...binding,
+        key: index.toString(16).padStart(64, "0"),
+        inventory: inventory(
+          ["m"],
+          new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+        ),
+      };
+      bindings.push(each);
+      entries[`${STORAGE_PREFIX}${each.key}`] = toPersisted(each);
+    }
+    const { storage, keys } = memoryStorage(entries);
+    const store = createStore();
+    await loadPersisted(storage, store);
+    const [oldest, second, ...newest] = bindings;
+    expect(store.served(oldest.key)).toBeUndefined();
+    expect(store.served(second.key)).toBeUndefined();
+    expect(newest.every((each) => store.served(each.key))).toBe(true);
+    expect(keys()).toEqual(
+      newest.map((each) => `${STORAGE_PREFIX}${each.key}`).sort(),
+    );
   });
 });

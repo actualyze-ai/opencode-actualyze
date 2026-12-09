@@ -100,7 +100,14 @@ const ACTIVATION_PROBE_MAX_MS = 5_000;
  */
 export const REPLACEMENT_WAIT_MS = 30_000;
 
-export const STORAGE_PREFIX = "binding/";
+/** Where version-2 bindings are stored. */
+export const STORAGE_PREFIX = "inventory/";
+/**
+ * Where releases up to 3.1.0 stored version-1 bindings, whose keys hashed
+ * secrets with plain SHA-256. They are removed at load. Those releases read
+ * only this prefix, so they never see or remove a version-2 binding.
+ */
+export const LEGACY_STORAGE_PREFIX = "binding/";
 const MAX_PERSISTED_BINDINGS = 128;
 
 export const TRIGGER_EVENTS: ReadonlySet<string> = new Set([
@@ -331,9 +338,15 @@ function toFailure(failure: ProviderFailure): ProviderFailure {
 
 // ── Persistence ─────────────────────────────────────────────────────────
 
-/** A binding as stored: hashes and the inventory only, never secrets. */
+/**
+ * A binding as stored, with hashes and the inventory only and never
+ * secrets. In version 2, keys and credential fingerprints derive secrets
+ * with scrypt.
+ */
+export const PERSISTED_VERSION = 2;
+
 export interface PersistedBinding {
-  readonly version: 1;
+  readonly version: typeof PERSISTED_VERSION;
   readonly key: string;
   readonly endpointKey: string;
   readonly providerID: string;
@@ -343,7 +356,7 @@ export interface PersistedBinding {
 
 export function toPersisted(binding: Binding): PersistedBinding {
   return {
-    version: 1,
+    version: PERSISTED_VERSION,
     key: binding.key,
     endpointKey: binding.endpointKey,
     providerID: binding.providerID,
@@ -436,7 +449,7 @@ export function readPersisted(
 ): Binding | undefined {
   if (
     !isRecord(value) ||
-    value.version !== 1 ||
+    value.version !== PERSISTED_VERSION ||
     typeof value.key !== "string" ||
     !HEX_KEY.test(value.key) ||
     storageKey !== `${STORAGE_PREFIX}${value.key}` ||
@@ -465,10 +478,30 @@ export interface StorageLike {
   remove(key: string): Promise<void>;
 }
 
+/** Every stored entry under a prefix, up to 1600 of them. */
+async function scanAll(
+  storage: StorageLike,
+  prefix: string,
+): Promise<{ key: string; value: unknown }[]> {
+  const entries: { key: string; value: unknown }[] = [];
+  let after: string | undefined;
+  for (let page = 0; page < 16; page += 1) {
+    const result = await storage.scan({
+      prefix,
+      ...(after === undefined ? {} : { after }),
+      limit: 100,
+    });
+    entries.push(...result.entries);
+    if (result.next === undefined) break;
+    after = result.next;
+  }
+  return entries;
+}
+
 /**
  * Seed the store from persisted bindings. Keeps the newest
- * {@link MAX_PERSISTED_BINDINGS} and removes the rest and any malformed
- * entry.
+ * {@link MAX_PERSISTED_BINDINGS} and removes the rest, any malformed entry
+ * and every legacy binding.
  */
 export async function loadPersisted(
   storage: StorageLike,
@@ -476,20 +509,10 @@ export async function loadPersisted(
 ): Promise<void> {
   const found: Binding[] = [];
   const discard: string[] = [];
-  let after: string | undefined;
-  for (let page = 0; page < 16; page += 1) {
-    const result = await storage.scan({
-      prefix: STORAGE_PREFIX,
-      ...(after === undefined ? {} : { after }),
-      limit: 100,
-    });
-    for (const entry of result.entries) {
-      const binding = readPersisted(entry.key, entry.value);
-      if (binding) found.push(binding);
-      else discard.push(entry.key);
-    }
-    if (result.next === undefined) break;
-    after = result.next;
+  for (const entry of await scanAll(storage, STORAGE_PREFIX)) {
+    const binding = readPersisted(entry.key, entry.value);
+    if (binding) found.push(binding);
+    else discard.push(entry.key);
   }
   found.sort(
     (left, right) =>
@@ -500,6 +523,14 @@ export async function loadPersisted(
     discard.push(`${STORAGE_PREFIX}${binding.key}`);
   for (const binding of found.slice(0, MAX_PERSISTED_BINDINGS))
     store.seed(binding);
+  // Legacy entries are removed after the current ones are seeded, so a
+  // failed cleanup never keeps a valid binding from being served.
+  try {
+    for (const entry of await scanAll(storage, LEGACY_STORAGE_PREFIX))
+      discard.push(entry.key);
+  } catch {
+    // The next start tries again.
+  }
   await Promise.all(discard.map((key) => storage.remove(key).catch(() => {})));
 }
 
@@ -897,7 +928,7 @@ export function createRefresher(deps: RefresherDeps): Refresher {
       target,
       generation,
       `integration:${fingerprint(
-        "integration",
+        "connection",
         `${credential.connection}\n${credential.key}`,
       )}`,
       credential.key,
