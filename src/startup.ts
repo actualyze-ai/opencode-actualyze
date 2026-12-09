@@ -26,6 +26,9 @@
  * of each document before it is parsed. A file path is relative to that
  * document's directory. A missing value becomes the empty string.
  * Comments and trailing commas are accepted as OpenCode accepts them.
+ * Startup discovery runs on OpenCode 2.4.5 and every later release and
+ * assumes later releases load configuration as 2.4.6 does (see
+ * `FOLD_VERSIONS`).
  *
  * An entry is discovered unless a source the plugin cannot fold could set
  * its base URL, key or probe. Such an entry is still served from storage,
@@ -91,13 +94,20 @@ export interface ConfigSources {
 }
 
 /**
- * The OpenCode releases whose configuration fold `readConfiguration`
- * reproduces. `Config.load`, `ConfigDiscovery.discover`,
- * `ConfigVariable.substitute`, `ConfigNormalize` and the provider config
- * schema are the same in both. 2.4.4 differs. It reads no project source
- * when the project directory is the global or system directory.
+ * The OpenCode releases startup discovery runs on. `min` is 2.4.5, the
+ * oldest release whose configuration loading `readConfiguration` was
+ * checked against. 2.4.5 and 2.4.6 load configuration the same way
+ * (`Config.load`, `ConfigDiscovery.discover`, `ConfigVariable.substitute`,
+ * `ConfigNormalize` and the provider config schema). 2.4.4 differs. It
+ * reads no project source when the project directory is the global or
+ * system directory.
+ *
+ * There is no upper bound. Startup assumes every later release loads
+ * configuration as 2.4.6 does. If a later release changes that, startup
+ * can send the key to a base URL that release no longer uses, until the
+ * plugin is updated. Nothing watches for such a change.
  */
-export const FOLD_VERSIONS = { min: [2, 4, 5], max: [2, 4, 6] } as const;
+export const FOLD_VERSIONS = { min: [2, 4, 5] } as const;
 
 function compareVersions(a: readonly number[], b: readonly number[]): number {
   for (let i = 0; i < 3; i += 1) {
@@ -105,6 +115,28 @@ function compareVersions(a: readonly number[], b: readonly number[]): number {
     if (difference !== 0) return difference;
   }
   return 0;
+}
+
+/**
+ * A semantic version: `major.minor.patch`, an optional pre-release suffix
+ * of dot-separated identifiers (numeric ones without leading zeros) and
+ * optional build metadata, which takes no part in precedence.
+ */
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/**
+ * Whether `version` is at or above `FOLD_VERSIONS.min` by semantic version
+ * precedence. A pre-release ranks below its release, so `2.4.5-rc.1` is
+ * below the minimum and `2.4.7-beta.1` is above it. A version that is not a
+ * semantic version, such as `unknown` or `local`, is not.
+ */
+export function atLeastFoldMinimum(version: string): boolean {
+  const match = SEMVER.exec(version);
+  if (!match) return false;
+  const core = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const order = compareVersions(core, FOLD_VERSIONS.min);
+  return order > 0 || (order === 0 && match[4] === undefined);
 }
 
 /**
@@ -121,8 +153,8 @@ function cliAppNames(env: ConfigSources["env"]): readonly string[] {
 
 /**
  * Whether the host's configuration fold is likely the one startup
- * reproduces. That needs an `app.version` that is a plain
- * `major.minor.patch` release inside `FOLD_VERSIONS`. It also needs the
+ * reproduces. That needs an `app.version` at or above `FOLD_VERSIONS.min`
+ * (`atLeastFoldMinimum`). It also needs the
  * `app.name` the CLI server derives from this process's environment,
  * because only the CLI server takes its configuration options from that
  * environment. An SDK-embedded host takes them from its embedder, where the
@@ -130,7 +162,7 @@ function cliAppNames(env: ConfigSources["env"]): readonly string[] {
  * default, which is never accepted.
  *
  * The name match is a heuristic, not proof. A host that reports the CLI's
- * derived name and a version in range is accepted.
+ * derived name and a version at or above the minimum is accepted.
  */
 export function hostFoldMatches(
   app: unknown,
@@ -140,14 +172,7 @@ export function hostFoldMatches(
   const { name, version } = app as { name?: unknown; version?: unknown };
   if (typeof name !== "string" || name === "sdk") return false;
   if (!cliAppNames(env).includes(name)) return false;
-  if (typeof version !== "string") return false;
-  const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
-  if (!match) return false;
-  const parsed = [Number(match[1]), Number(match[2]), Number(match[3])];
-  return (
-    compareVersions(parsed, FOLD_VERSIONS.min) >= 0 &&
-    compareVersions(parsed, FOLD_VERSIONS.max) <= 0
-  );
+  return typeof version === "string" && atLeastFoldMinimum(version);
 }
 
 const FILE_NAMES = ["opencode.json", "opencode.jsonc"] as const;
@@ -788,7 +813,8 @@ function projectDirectories(
 
 /**
  * The configuration documents, substituted and parsed, in the order
- * OpenCode 2.4.5 and 2.4.6 merge them (`Config.load`). A later document
+ * OpenCode 2.4.5 and 2.4.6 merge them (`Config.load`), which startup
+ * assumes for every later release too. A later document
  * overrides an earlier one. The sources are, lowest priority first:
  *
  * 1. `opencode.json(c)` in the global directory. That is

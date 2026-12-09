@@ -218,9 +218,10 @@ host. The `startup` scenario starts with no key connected. No scenario's
 configuration has an entry with `probe: "actualyze"`, a `baseURL` and a
 `settings.apiKey` that startup discovers. The embedded E2E lane cannot
 cover it either, because its host reports the SDK's default name `sdk`,
-which startup always refuses. Startup sends a request only on an OpenCode
-release inside `FOLD_VERSIONS` in `src/startup.ts`. Before a release or a
-change to `FOLD_VERSIONS`, check it by hand against such a release:
+which startup always refuses. Startup sends a request only on OpenCode
+2.4.5 or later (`FOLD_VERSIONS` in `src/startup.ts`). Before a release, or
+when OpenCode may have changed how it loads configuration, check it by
+hand against OpenCode 2.4.5 or later:
 
 1. Start the Actualyze mock with
    `node scripts/live-harness.mjs start --actualyze-mock --fresh`. It

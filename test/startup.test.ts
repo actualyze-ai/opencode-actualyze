@@ -64,6 +64,7 @@ import {
 } from "../src/store";
 import {
   acceptedProviderEntry,
+  atLeastFoldMinimum,
   environmentCredential,
   hostFoldMatches,
   parseJsonc,
@@ -202,15 +203,47 @@ describe("hostFoldMatches", () => {
     [{ name: "my-app", version: "2.4.6" }, {}, false],
     [{ name: "sdk", version: "2.4.6" }, {}, false],
     [{ name: "sdk", version: "2.4.6" }, { OPENCODE_CLIENT: "sdk" }, false],
+    [{ name: "cli", version: "2.4.7" }, {}, true],
     [{ name: "cli", version: "2.4.4" }, {}, false],
-    [{ name: "cli", version: "2.4.7" }, {}, false],
-    [{ name: "cli", version: "3.0.0" }, {}, false],
-    [{ name: "cli", version: "2.4.6-beta.1" }, {}, false],
-    [{ name: "cli", version: "unknown" }, {}, false],
     [{ name: "cli" }, {}, false],
     [undefined, {}, false],
   ])("given %j in %j answers %s", (app, env, expected) => {
     expect(hostFoldMatches(app, env)).toBe(expected);
+  });
+});
+
+describe("atLeastFoldMinimum", () => {
+  it.each([
+    ["2.4.5", true],
+    ["2.4.6", true],
+    ["2.4.7", true],
+    ["2.5.0", true],
+    ["3.0.0", true],
+    ["2.4.5+build.7", true],
+    ["2.4.6-beta.1", true],
+    ["2.4.7-beta.1", true],
+    ["2.4.4", false],
+    ["2.4.5-rc.1", false],
+    ["2.3.9", false],
+    ["1.9.9", false],
+  ])(
+    "orders %s against 2.4.5 by semantic version precedence: %s",
+    (version, expected) => {
+      expect(atLeastFoldMinimum(version)).toBe(expected);
+    },
+  );
+
+  it.each([
+    "unknown",
+    "local",
+    "",
+    "2.4",
+    "v2.4.6",
+    "02.4.6",
+    "2.4.6-",
+    "2.4.6-01",
+  ])("refuses %j, which is not a semantic version", (version) => {
+    expect(atLeastFoldMinimum(version)).toBe(false);
   });
 });
 

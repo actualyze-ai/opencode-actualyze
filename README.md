@@ -391,7 +391,7 @@ Setup Guide and the `aai start` launch write this shape. Its stored
 inventory is served at once, with no request. When there is none, the
 plugin lists the endpoint's models once, with that entry's own key and
 against that entry's own base URL and nothing else, within
-`startupTimeoutMs` (5 seconds). So on OpenCode 2.4.5 or 2.4.6 a one-shot
+`startupTimeoutMs` (5 seconds). So on OpenCode 2.4.5 or later a one-shot
 `opencode run -m <id>/<model>` and `opencode models` work as the first
 command of a start, on the background service and on a private server
 (`--standalone`), from the first start after install. A timeout or failure
@@ -399,6 +399,12 @@ changes nothing. The start goes on and background discovery fills the
 models in later as before. The built-in `actualyze` provider is not covered
 when its key is a connected integration key with no config entry. It gets
 its models once loading finishes.
+
+Startup discovery runs on OpenCode 2.4.5 and every later release. It
+assumes that later releases load configuration as 2.4.6 does. If a later
+release changes how it loads configuration, startup can send the key to a
+base URL that release no longer uses, until the plugin is updated. Nothing
+watches for such a change automatically.
 
 The plugin reads the configuration files in the order OpenCode 2.4.5 and
 2.4.6 merge them. The first is the global directory, which is
@@ -423,15 +429,15 @@ will use that entry's base URL, key and probe. Otherwise the entry gets its
 stored inventory at once and its models once loading finishes. The
 request is skipped for every entry in these cases:
 
-- OpenCode is not 2.4.5 or 2.4.6 by its reported version. How other
-  releases merge configuration is unverified.
+- OpenCode reports a version older than 2.4.5, a pre-release of 2.4.5 or
+  no version it can compare, such as `unknown` or `local`.
 - OpenCode reports the name `sdk`, or not the name its CLI server gives
   itself in this environment (`OPENCODE_CLIENT` when set, else `cli` or
   `cli-node`). Only the CLI server takes its configuration from the
   environment the plugin reads. A host embedded through the SDK can be
   configured in ways the plugin cannot see. The name match is a heuristic,
-  not proof. A host that reports the CLI's derived name and a version in
-  range is accepted.
+  not proof. A host that reports the CLI's derived name and version 2.4.5
+  or later is accepted.
 - A macOS managed preferences profile (`ai.opencode.managed.plist`) is
   installed.
 - A config path cannot be checked, read or parsed. The plugin's parser is
