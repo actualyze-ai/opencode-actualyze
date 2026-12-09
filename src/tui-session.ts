@@ -203,21 +203,64 @@ const PICKER_WAIT_MS = 1_000;
 /**
  * The search that lists `names` first in OpenCode's model picker. The
  * picker matches every word of its search against each model's name and
- * category, and the category is the provider's name only while some
- * integration has a connection. Without one a provider word matches no
+ * category, and the category is the provider's name only while the picker
+ * shows providers (`showsProviders`). Otherwise a provider word matches no
  * model, so the search is the model's name alone.
  */
 function pickerQuery(context: Context, names: PickerNames): string {
-  return hasConnection(context)
+  const query = showsProviders(context)
     ? `${names.provider} ${names.model}`
     : names.model;
+  // Names come from servers. A search field takes no control characters
+  // and OpenTUI 0.6.0 and later reject some of them in an input value, so
+  // each becomes a space, which the picker treats as a break between words.
+  // eslint-disable-next-line no-control-regex
+  return query.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
 }
 
-/** Whether any integration has a connection, which is how OpenCode's picker decides it. */
-function hasConnection(context: Context): boolean {
+/** The first OpenCode release whose picker also counts config-only providers. */
+const CONFIG_PROVIDERS_SHOWN_FROM = [2, 4, 1] as const;
+
+/** Whether the host's version is known and at least `minimum`. */
+function hostAtLeast(context: Context, minimum: readonly number[]): boolean {
+  const version: unknown = (context as { app?: { version?: unknown } }).app
+    ?.version;
+  if (typeof version !== "string") return false;
+  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(version);
+  if (!match) return false;
+  const parts = match.slice(1, 4).map(Number);
+  for (let index = 0; index < minimum.length; index += 1) {
+    if (parts[index] !== minimum[index]) return parts[index] > minimum[index];
+  }
+  return true;
+}
+
+/**
+ * Whether OpenCode's picker shows provider names as categories, which it
+ * decides the same way (`hasConnectedProvider`). Every release does so
+ * while an integration has a connection. From 2.4.1 it also does so while
+ * a listed provider other than `opencode` has a model that is not
+ * deprecated.
+ */
+function showsProviders(context: Context): boolean {
   try {
-    return (context.data.location.integration.list() ?? []).some(
-      (integration) => integration.connections.length > 0,
+    if (
+      (context.data.location.integration.list() ?? []).some(
+        (integration) => integration.connections.length > 0,
+      )
+    )
+      return true;
+    if (!hostAtLeast(context, CONFIG_PROVIDERS_SHOWN_FROM)) return false;
+    const providers = new Set(
+      (context.data.location.provider.list() ?? []).map(
+        (provider) => provider.id,
+      ),
+    );
+    return (context.data.location.model.list() ?? []).some(
+      (model) =>
+        model.providerID !== "opencode" &&
+        model.status !== "deprecated" &&
+        providers.has(model.providerID),
     );
   } catch {
     return false;

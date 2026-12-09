@@ -89,9 +89,9 @@ const SAVE_TIMEOUT_MS = 15_000;
 const FACTS_TIMEOUT_MS = 10_000;
 /**
  * How long opening waits for the first read of the stores, which names the
- * provider to show. OpenCode answers within milliseconds once its plugins
- * are active, and holds the read for up to 5 s while they activate; a read
- * that ends later shows the dialog again on the provider it names.
+ * provider to show. OpenCode answers within milliseconds. Right after it
+ * starts, the answer can come before every plugin has loaded. A later read
+ * that names another provider shows the dialog again on that provider.
  */
 const OPEN_WAIT_MS = 1_000;
 /** After this long in "checking", the status says it is still checking. */

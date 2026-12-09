@@ -54,8 +54,8 @@ interface StatefulTokens {
 
 /**
  * The dialog-surface tokens the palette reads. OpenCode's resolved theme
- * satisfies it. `text.faint` exists from OpenCode 2.0.32; the pinned 2.0.26
- * types lack it, so it is read as `unknown` and checked.
+ * satisfies it. `text.faint` exists from OpenCode 2.0.32. Older hosts lack
+ * it, so it is read as `unknown` and checked.
  */
 export interface DialogSurfaceTokens {
   readonly text: {

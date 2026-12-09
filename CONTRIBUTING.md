@@ -7,7 +7,8 @@
   a TypeScript source file directly, which Node 24 runs without a flag.
 - npm.
 - For the live harness and the live TUI scenarios only: an installed
-  OpenCode 2 CLI (`opencode`), tested with 2.1.3. The TUI scenarios drive it
+  OpenCode 2 CLI (`opencode`). The scripts were last run against 2.1.3, while
+  the unit and E2E lanes test against 2.4.6. The TUI scenarios drive it
   through [tuistory](https://www.npmjs.com/package/tuistory), which
   `npm install` adds as a dev dependency.
 
@@ -856,7 +857,9 @@ name).
 - `codeql.yml` runs CodeQL over the TypeScript sources and the workflows.
 - `dependency-review.yml` fails when a pull request adds a dependency with
   a moderate or worse advisory, or one whose license is not on the shared
-  allow list.
+  allow list. The eight `@opentui/core-<platform>` packages are exempt from
+  the license check because they bundle FFmpeg under LGPL-2.1-or-later. They
+  are development dependencies the plugin does not ship.
 
 ## Releasing
 

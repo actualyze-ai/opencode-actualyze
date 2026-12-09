@@ -411,14 +411,21 @@ function harness(options: HarnessOptions = {}) {
   let currentModel: { providerID: string; modelID: string } | undefined;
   let integrations: Array<{ id: string; connections: unknown[] }> = [];
   const integrationList = vi.fn(() => integrations);
+  // The host's synced stores, separate from the client lists the browser reads.
+  let syncedProviders: HostProvider[] = [];
+  let syncedModels: HostModel[] = [];
+  const syncedModelList = vi.fn(() => syncedModels);
 
   const context = {
+    app: undefined as { version: unknown } | undefined,
     location: "location" in options ? options.location : PROJECT,
     data: {
       on: dataOn,
       location: {
         default: () => ({ directory: "/default/project" }),
         integration: { list: integrationList },
+        provider: { list: () => syncedProviders },
+        model: { list: syncedModelList },
       },
     },
     client: {
@@ -500,6 +507,14 @@ function harness(options: HarnessOptions = {}) {
     },
     setHostProviders: (providers: HostProvider[]) => {
       hostProviders = providers;
+    },
+    setSynced: (providers: HostProvider[], models: HostModel[]) => {
+      syncedProviders = providers;
+      syncedModels = models;
+    },
+    syncedModelList,
+    setVersion: (version: unknown) => {
+      context.app = { version };
     },
     setCurrentModel: (
       model: { providerID: string; modelID: string } | undefined,
@@ -1111,6 +1126,119 @@ describe("the picker's search", () => {
       expect(field.value).toBe(query);
     },
   );
+
+  // Each control character in the names reaches the picker as a space.
+  it.each([
+    [
+      "with a connection",
+      (h: Harness) => h.setIntegrations(connected),
+      "Orion Cloud  Orion Model x ",
+    ],
+    ["without a connection", (_h: Harness) => undefined, "Orion Model x "],
+  ])(
+    "types a space for every control character in the names %s",
+    async (_label, arrange, query) => {
+      useFakeClock(GENERATED_AT);
+      const h = harness();
+      h.setHostProviders([hostProvider("orion", "Orion\tCloud\u0000")]);
+      h.setHostModels([hostModel("orion-model", "Orion\nModel\u001fx\u007f")]);
+      arrange(h);
+      await openForPicker(h);
+      h.press({ name: "return" });
+      const field = pickerSearch();
+      focusField(h, field);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(field.value).toBe(query);
+    },
+  );
+
+  it("types a space for C1 control characters and keeps U+00A0", async () => {
+    useFakeClock(GENERATED_AT);
+    const h = harness();
+    h.setHostModels([
+      hostModel("orion-model", "Orion\u0080Model\u009f\u00a0x"),
+    ]);
+    await openForPicker(h);
+    h.press({ name: "return" });
+    const field = pickerSearch();
+    focusField(h, field);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(field.value).toBe("Orion Model \u00a0x");
+  });
+
+  describe("without a connection", () => {
+    const orion = hostProvider("orion", "Orion Cloud");
+    const opencode = hostProvider("opencode", "OpenCode Zen");
+    const orionModel = hostModel("orion-model", "Orion Model");
+
+    /** Hand the default model to the picker and return what it typed. */
+    async function typed(
+      version: unknown,
+      synced: [HostProvider[], HostModel[]],
+      arrange: (h: Harness) => void = () => undefined,
+    ): Promise<string> {
+      useFakeClock(GENERATED_AT);
+      const h = harness();
+      h.setHostProviders([orion]);
+      h.setVersion(version);
+      h.setSynced(...synced);
+      arrange(h);
+      await openForPicker(h);
+      h.press({ name: "return" });
+      const field = pickerSearch();
+      focusField(h, field);
+      await vi.advanceTimersByTimeAsync(50);
+      return field.value;
+    }
+
+    it.each([
+      ["a listed provider has a current model", [orion], [orionModel], true],
+      [
+        "only opencode has models",
+        [orion, opencode],
+        [hostModel("big-pickle", "Big Pickle", { providerID: "opencode" })],
+        false,
+      ],
+      [
+        "the provider's only model is deprecated",
+        [orion],
+        [hostModel("orion-model", "Orion Model", { status: "deprecated" })],
+        false,
+      ],
+      ["the model's provider is not listed", [opencode], [orionModel], false],
+    ] as const)(
+      "on 2.4.1 names the provider only when %s",
+      async (_label, providers, models, named) => {
+        expect(await typed("2.4.1", [[...providers], [...models]])).toBe(
+          named ? "Orion Cloud Orion Model" : "Orion Model",
+        );
+      },
+    );
+
+    it.each([
+      ["2.4.0", false],
+      [undefined, false],
+      ["2.4", false],
+      ["2.4.1-beta.1", true],
+      ["v2.4.6", true],
+    ])(
+      "reads host version %j as showing providers: %s",
+      async (version, named) => {
+        expect(await typed(version, [[orion], [orionModel]])).toBe(
+          named ? "Orion Cloud Orion Model" : "Orion Model",
+        );
+      },
+    );
+
+    it("types the model name alone when the synced model list throws", async () => {
+      const value = await typed("2.4.1", [[orion], [orionModel]], (h) =>
+        h.syncedModelList.mockImplementation(() => {
+          throw new Error("not synced");
+        }),
+      );
+      expect(value).toBe("Orion Model");
+    });
+  });
 
   it("names a provider OpenCode does not list by its ID", async () => {
     useFakeClock(GENERATED_AT);
