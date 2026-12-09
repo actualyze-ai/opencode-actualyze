@@ -907,7 +907,8 @@ says which advisories may be excepted. The scan also verifies the registry
 signatures of the installed dependencies. It checks npm's registry metadata
 for a provenance attestation on every published version of this package,
 apart from the versions `.github/provenance-baseline.txt` lists. A failed
-scheduled run opens or updates a `vuln-scan` issue. Pull requests do not
+signature or provenance check fails the run too. A failed scheduled run
+opens or updates a `vuln-scan` issue. Pull requests do not
 run this audit.
 
 ## Releasing
