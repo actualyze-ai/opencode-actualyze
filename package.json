@@ -117,7 +117,7 @@
     "@opentui/core": "0.9.13",
     "@opentui/solid": "0.9.13",
     "@types/node": "^24.19.4",
-    "@vitest/coverage-v8": "^4.0.16",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9.39.2",
     "eslint-config-prettier": "^10.1.8",
     "husky": "^9.1.7",
