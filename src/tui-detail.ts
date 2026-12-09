@@ -17,6 +17,7 @@ import {
   PRICE_CELL_WIDTH,
 } from "./format";
 import {
+  cellText,
   padText,
   sanitizeInline,
   sliceColumns,
@@ -654,8 +655,9 @@ export function modelSummaryLine(model: ModelRow, width: number): Line {
       items.push({ text: name, separator: index === 0 ? " · " : ", " });
   }
   const columns = Math.max(1, Math.floor(width));
+  const whole = cellText(model.name);
   const name =
-    textWidth(model.name) > columns ? padText(model.name, columns) : model.name;
+    textWidth(whole) > columns ? padText(model.name, columns) : whole;
   const pieces = items.map((item) => `${item.separator}${item.text}`);
   // The most leading items that fit together with "+N" for the rest.
   for (let count = pieces.length; count >= 0; count -= 1) {

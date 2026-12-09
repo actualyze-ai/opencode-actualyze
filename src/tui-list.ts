@@ -38,36 +38,40 @@ export function sliceColumns(value: string, columns: number): string {
   return result;
 }
 
-/** Whether `text` starts with a character that joins the grapheme before it. */
-function joinsBefore(text: string): boolean {
-  return GRAPHEME_SEGMENTER.segment(` ${text}`).containing(0)?.segment !== " ";
-}
-
-/** Whether `text` ends with a character that joins the grapheme after it. */
-function joinsAfter(text: string): boolean {
-  return (
-    GRAPHEME_SEGMENTER.segment(`${text} `).containing(text.length)?.segment !==
-    " "
-  );
+/**
+ * Whether the UTF-16 code unit is printable ASCII, which neither attaches to
+ * a space before it nor pulls in a space after it.
+ */
+function isPlainAscii(code: number): boolean {
+  return code >= 0x20 && code < 0x7f;
 }
 
 /**
  * `sanitizeInline`, then drop the characters at either end that would join
- * the text next to the cell: a leading combining mark, joiner or variation
- * selector, which attaches to the padding or cell before it, and a trailing
- * prepended mark, which attaches to the one after it. A cell then keeps the
- * width it was measured at whatever is drawn beside it.
+ * a padding space: a leading run of combining marks, joiners or variation
+ * selectors, which attaches to a space before the cell, and a trailing run
+ * of prepended marks, which attaches to a space after it. Padding spaces
+ * then stay graphemes of their own, so a padded cell keeps the width it was
+ * measured at. Each end takes one segmentation: a space joins only the run
+ * right after it, and only a trailing prepended run joins a space after it.
  */
 export function cellText(value: string): string {
   const safe = sanitizeInline(value);
-  if (!joinsBefore(safe) && !joinsAfter(safe)) return safe;
-  let chars = Array.from(safe);
-  while (chars.length > 0 && joinsBefore(chars.join("")))
-    chars = chars.slice(1);
-  while (chars.length > 0 && joinsAfter(chars.join(""))) {
-    chars = chars.slice(0, -1);
-  }
-  return chars.join("");
+  if (
+    safe === "" ||
+    (isPlainAscii(safe.charCodeAt(0)) &&
+      isPlainAscii(safe.charCodeAt(safe.length - 1)))
+  )
+    return safe;
+  const lead = GRAPHEME_SEGMENTER.segment(` ${safe}`).containing(0);
+  const start = lead === undefined ? 0 : lead.segment.length - 1;
+  const rest = safe.slice(start);
+  const tail = GRAPHEME_SEGMENTER.segment(`${rest} `).containing(rest.length);
+  const end =
+    tail === undefined || tail.segment === " "
+      ? rest.length
+      : rest.length - (tail.segment.length - 1);
+  return rest.slice(0, Math.max(0, end));
 }
 
 /** `cellText` of `value`, cut to `columns` and ending a cut value with "…". */
