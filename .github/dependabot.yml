@@ -43,6 +43,14 @@ updates:
           - "version-update:semver-major"
           - "version-update:semver-minor"
           - "version-update:semver-patch"
+      # The config parser's property tests compare against the jsonc-parser
+      # that the supported OpenCode release parses configuration with, so it
+      # also moves by hand with that release.
+      - dependency-name: "jsonc-parser"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
+          - "version-update:semver-patch"
     groups:
       # A dependency goes to the first group it matches. The exclude-patterns
       # below are kept anyway, so no group's meaning depends on order.
