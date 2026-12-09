@@ -16,3 +16,17 @@ jobs:
     uses: actualyze-ai/oss-workflows/.github/workflows/dependency-review.yml@9a9312da0904398522c8f9b26b166588afe6e1f1 # v1.1.1
     permissions:
       contents: read
+    with:
+      # Development-only OpenTUI native packages that bundle FFmpeg (MIT AND
+      # LGPL-2.1-or-later at 0.9.13). The plugin does not ship them.
+      # The action matches by name and ignores versions, so recheck the
+      # licenses whenever @opentui/core moves.
+      allow-dependencies-licenses: >-
+        pkg:npm/%40opentui/core-darwin-arm64,
+        pkg:npm/%40opentui/core-darwin-x64,
+        pkg:npm/%40opentui/core-linux-arm64,
+        pkg:npm/%40opentui/core-linux-arm64-musl,
+        pkg:npm/%40opentui/core-linux-x64,
+        pkg:npm/%40opentui/core-linux-x64-musl,
+        pkg:npm/%40opentui/core-win32-arm64,
+        pkg:npm/%40opentui/core-win32-x64

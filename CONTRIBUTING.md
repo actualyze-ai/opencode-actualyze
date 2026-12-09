@@ -857,7 +857,9 @@ name).
 - `codeql.yml` runs CodeQL over the TypeScript sources and the workflows.
 - `dependency-review.yml` fails when a pull request adds a dependency with
   a moderate or worse advisory, or one whose license is not on the shared
-  allow list.
+  allow list. The eight `@opentui/core-<platform>` packages are exempt from
+  the license check because they bundle FFmpeg under LGPL-2.1-or-later. They
+  are development dependencies the plugin does not ship.
 
 ## Releasing
 
