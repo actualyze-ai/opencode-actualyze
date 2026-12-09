@@ -38,11 +38,43 @@ export function sliceColumns(value: string, columns: number): string {
   return result;
 }
 
-/** Sanitize `value` and cut it to `columns`, ending a cut value with "…". */
+/** Whether `text` starts with a character that joins the grapheme before it. */
+function joinsBefore(text: string): boolean {
+  return GRAPHEME_SEGMENTER.segment(` ${text}`).containing(0)?.segment !== " ";
+}
+
+/** Whether `text` ends with a character that joins the grapheme after it. */
+function joinsAfter(text: string): boolean {
+  return (
+    GRAPHEME_SEGMENTER.segment(`${text} `).containing(text.length)?.segment !==
+    " "
+  );
+}
+
+/**
+ * `sanitizeInline`, then drop the characters at either end that would join
+ * the text next to the cell: a leading combining mark, joiner or variation
+ * selector, which attaches to the padding or cell before it, and a trailing
+ * prepended mark, which attaches to the one after it. A cell then keeps the
+ * width it was measured at whatever is drawn beside it.
+ */
+export function cellText(value: string): string {
+  const safe = sanitizeInline(value);
+  if (!joinsBefore(safe) && !joinsAfter(safe)) return safe;
+  let chars = Array.from(safe);
+  while (chars.length > 0 && joinsBefore(chars.join("")))
+    chars = chars.slice(1);
+  while (chars.length > 0 && joinsAfter(chars.join(""))) {
+    chars = chars.slice(0, -1);
+  }
+  return chars.join("");
+}
+
+/** `cellText` of `value`, cut to `columns` and ending a cut value with "…". */
 export function fitText(value: string, columns: number): string {
   const width = Math.max(0, Math.floor(columns));
   if (width === 0) return "";
-  const safe = sanitizeInline(value);
+  const safe = cellText(value);
   if (stringWidth(safe) <= width) return safe;
   return `${sliceColumns(safe, width - 1)}…`;
 }
