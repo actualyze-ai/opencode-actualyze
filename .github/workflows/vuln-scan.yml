@@ -1,0 +1,17 @@
+name: Vulnerability scan
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  vuln-scan:
+    name: vuln-scan
+    uses: actualyze-ai/oss-workflows/.github/workflows/vuln-scan.yml@a6b9bf776f63de7c3a3c487eff19053056b33afe # v2.0.0
+    permissions:
+      actions: read
+      contents: read
+      issues: write
