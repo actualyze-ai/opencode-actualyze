@@ -1,10 +1,11 @@
 /**
  * Embedded-host E2E for startup discovery (#20): a file-configured
  * Actualyze entry (`settings.probe: "actualyze"`, a base URL and a key, the
- * shape the App Setup Guide and the `aai start` launch write) is in the
- * host's model list on the very first read after the host starts, so a
- * session created at once can resolve it; on a later start the stored
- * inventory is served with no network request at all.
+ * shape the App Setup Guide and the `aai start` launch write) is
+ * discovered with its own key. An embedded host's configuration is not
+ * established at setup, so the first start discovers it once the host has
+ * loaded. On a later start the stored inventory is in the model list on the
+ * very first read, with no network request at all.
  */
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -164,11 +165,31 @@ async function modelsOnceReady(host: OpenCode.Interface) {
   return (await host.model.list({ location: location() })).data;
 }
 
+/**
+ * An embedded host can be configured through options the plugin cannot
+ * see, so startup sends nothing during setup and background discovery
+ * lists the models once the host has loaded. This waits for that.
+ */
+async function modelsOnceDiscovered(host: OpenCode.Interface) {
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    const models = await modelsOnceReady(host);
+    if (
+      models.some(
+        (model) => model.providerID === PROVIDER && model.id === "gpt-4o",
+      ) ||
+      Date.now() > deadline
+    )
+      return models;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 describe("startup discovery in an embedded host", () => {
-  it("lists the entry's models on the first read after the host starts, from one request with the entry's key", async () => {
+  it("lists the entry's models once the host has loaded, from requests with the entry's key", async () => {
     const host = await createHost();
     try {
-      const models = await modelsOnceReady(host);
+      const models = await modelsOnceDiscovered(host);
       const gpt = models.find(
         (model) => model.providerID === PROVIDER && model.id === "gpt-4o",
       );

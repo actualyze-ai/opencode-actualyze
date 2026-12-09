@@ -86,6 +86,14 @@ function refreshProviderID(input: unknown): string | undefined {
     : undefined;
 }
 
+/** `location.project.id`, which older hosts may not provide. */
+function locationProjectID(location: unknown): unknown {
+  if (typeof location !== "object" || location === null) return undefined;
+  const project = (location as { readonly project?: unknown }).project;
+  if (typeof project !== "object" || project === null) return undefined;
+  return (project as { readonly id?: unknown }).id;
+}
+
 const plugin = {
   id: PLUGIN_ID,
   async setup(context: Context) {
@@ -109,6 +117,8 @@ const plugin = {
         entries: readConfiguredEntries({
           env: process.env,
           cwd: context.location.directory,
+          app: (context as { readonly app?: unknown }).app,
+          projectID: locationProjectID(context.location),
         }),
         store,
         state,
