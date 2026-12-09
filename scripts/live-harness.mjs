@@ -59,7 +59,16 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readlink,
+  rename,
+  rm,
+} from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -106,6 +115,187 @@ const HOST = "127.0.0.1";
 const SERVER_PORT = Number(process.env.SCOUT_HARNESS_PORT ?? 47931);
 const MOCK_PORT = Number(process.env.SCOUT_HARNESS_MOCK_PORT ?? 47932);
 const REFUSED_PORT = Number(process.env.SCOUT_HARNESS_REFUSED_PORT ?? 47933);
+
+const ROOT_ADVICE =
+  "Remove it or point SCOUT_HARNESS_DIR at a fresh directory.";
+const PARENT_ADVICE =
+  "Point SCOUT_HARNESS_DIR at a directory under one you own.";
+
+/** Symbolic links `resolveTrustedDirectory` follows before it gives up. */
+const MAX_LINKS = 40;
+
+/** True when `stats` belongs to the current user or to root. */
+function ownedByUserOrRoot(stats) {
+  return (
+    typeof process.getuid !== "function" ||
+    stats.uid === process.getuid() ||
+    stats.uid === 0
+  );
+}
+
+/**
+ * Resolve `target` to its real path the way realpath does, from the file
+ * system root down, and check every entry on the way with `lstat`. Resolves
+ * undefined when an entry is missing.
+ *
+ * Another user who controls any directory on the path could rename the
+ * entry below it away and put their own in its place after the check. So
+ * every directory must belong to the current user or to root and be
+ * writable by group or others only with the sticky bit set, as the system
+ * temporary directory is. A symbolic link is followed only when it belongs
+ * to the current user or to root. Its target is resolved against the
+ * directory that holds it and walked the same way.
+ */
+async function resolveTrustedDirectory(target) {
+  const root = path.parse(target).root;
+  let resolved = root;
+  let pending = target.slice(root.length).split(path.sep);
+  let links = 0;
+  let stats = await lstat(root);
+  for (;;) {
+    if (!stats.isDirectory())
+      throw new Error(`${resolved} is not a directory. ${PARENT_ADVICE}`);
+    if (!ownedByUserOrRoot(stats))
+      throw new Error(`${resolved} belongs to another user. ${PARENT_ADVICE}`);
+    if ((stats.mode & 0o022) !== 0 && (stats.mode & 0o1000) === 0)
+      throw new Error(
+        `${resolved} is writable by other users without the sticky bit (mode ${(stats.mode & 0o7777).toString(8)}). ${PARENT_ADVICE}`,
+      );
+
+    let name = pending.shift();
+    while (name === "" || name === ".") name = pending.shift();
+    if (name === undefined) return resolved;
+    if (name === "..") {
+      // `resolved` is a real path, so its parent was checked on the way down.
+      resolved = path.dirname(resolved);
+      stats = await lstat(resolved);
+      continue;
+    }
+
+    const entry = path.join(resolved, name);
+    try {
+      stats = await lstat(entry);
+    } catch (error) {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    }
+    if (!stats.isSymbolicLink()) {
+      resolved = entry;
+      continue;
+    }
+    if (!ownedByUserOrRoot(stats))
+      throw new Error(
+        `${entry} is a symbolic link that belongs to another user. ${PARENT_ADVICE}`,
+      );
+    links += 1;
+    if (links > MAX_LINKS)
+      throw new Error(
+        `${target} goes through more than ${MAX_LINKS} symbolic links. ${PARENT_ADVICE}`,
+      );
+    const link = await readlink(entry);
+    const linkRoot = path.parse(link).root;
+    pending = [...link.slice(linkRoot.length).split(path.sep), ...pending];
+    if (linkRoot) resolved = linkRoot;
+    // The walk goes on from the start of the link target, so the directory
+    // it resumes from is checked again before its first entry is read.
+    stats = await lstat(resolved);
+  }
+}
+
+/**
+ * Check the scratch root before anything in it is trusted. Resolves false
+ * when the root or one of its ancestors does not exist. The root sits at a
+ * fixed path in a shared temporary directory so that separate script runs
+ * find the state file, and another user could create that path first. A
+ * root that is a symbolic link, is not a directory, belongs to another user
+ * or grants any permission to group or others is rejected with an error.
+ * Every ancestor is checked by `resolveTrustedDirectory`.
+ */
+async function checkPrivateRoot() {
+  const parent = await resolveTrustedDirectory(path.dirname(HARNESS));
+  if (parent === undefined) return false;
+
+  let stats;
+  try {
+    stats = await lstat(path.join(parent, path.basename(HARNESS)));
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+  if (!stats.isDirectory())
+    throw new Error(`${HARNESS} is not a directory. ${ROOT_ADVICE}`);
+  if (typeof process.getuid === "function" && stats.uid !== process.getuid())
+    throw new Error(`${HARNESS} belongs to another user. ${ROOT_ADVICE}`);
+  if ((stats.mode & 0o077) !== 0)
+    throw new Error(
+      `${HARNESS} is accessible to other users (mode ${(stats.mode & 0o777).toString(8)}). ${ROOT_ADVICE}`,
+    );
+  return true;
+}
+
+/**
+ * Check the scratch root, and create it and any missing ancestors with mode
+ * 0700 when it is missing. Directories are created one at a time, each
+ * inside the real path of a parent the walk has just accepted, and the whole
+ * path is checked again before the next one. A directory another user
+ * creates first under a shared parent is therefore refused before anything
+ * is created inside it.
+ */
+export async function ensurePrivateRoot() {
+  const depth = HARNESS.split(path.sep).filter(Boolean).length;
+  for (let created = 0; created <= depth; created += 1) {
+    if (await checkPrivateRoot()) return;
+    let missing = HARNESS;
+    let parent = await resolveTrustedDirectory(path.dirname(missing));
+    while (parent === undefined) {
+      missing = path.dirname(missing);
+      parent = await resolveTrustedDirectory(path.dirname(missing));
+    }
+    try {
+      await mkdir(path.join(parent, path.basename(missing)), { mode: 0o700 });
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+  }
+  throw new Error(
+    `${HARNESS} could not be created because an entry on its path does not resolve to a directory. ${PARENT_ADVICE}`,
+  );
+}
+
+/** Attempts at an unused temporary name before `writePrivateFile` gives up. */
+const PRIVATE_FILE_ATTEMPTS = 5;
+
+/**
+ * Write `content` to `file` with mode 0600. The content goes to a new file
+ * created exclusively next to it and then replaces `file`, so the result is
+ * owner-only even when `file` existed with a wider mode. A temporary name
+ * that already exists is never touched. The write moves on to a fresh name.
+ */
+export async function writePrivateFile(file, content) {
+  for (let attempt = 1; ; attempt += 1) {
+    const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+    let handle;
+    try {
+      handle = await open(temporary, "wx", 0o600);
+    } catch (error) {
+      if (error.code === "EEXIST" && attempt < PRIVATE_FILE_ATTEMPTS) continue;
+      throw error;
+    }
+    // From here the temporary file is this call's own, so a failure removes it.
+    try {
+      try {
+        await handle.writeFile(content);
+      } finally {
+        await handle.close();
+      }
+      await rename(temporary, file);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    return;
+  }
+}
 
 /** Every synthetic Actualyze key starts with this; real keys start with `aai_pat_`. */
 export const MOCK_KEY_PREFIX = "aai_pat_mock_";
@@ -547,7 +737,13 @@ export async function readActualyzeKey() {
   }
 }
 
+/**
+ * The state the last `start` wrote, or undefined when there is none. A
+ * scratch root that fails `checkPrivateRoot` rejects instead, so no caller
+ * acts on PIDs or credentials from a root it cannot trust.
+ */
 export async function readState() {
+  if (!(await checkPrivateRoot())) return undefined;
   try {
     return JSON.parse(await readFile(STATE_FILE, "utf8"));
   } catch {
@@ -638,7 +834,13 @@ export async function startHarness({
   actualyzeProbe,
   run,
 } = {}) {
-  const existing = await readState();
+  let existing;
+  try {
+    existing = await readState();
+  } catch (error) {
+    log(error.message);
+    return false;
+  }
   if (existing && (alive(existing.serverPid) || alive(existing.mockPid))) {
     log(`already running at ${existing.url}; run stop first`);
     return false;
@@ -696,6 +898,12 @@ export async function startHarness({
     }
   }
 
+  try {
+    await ensurePrivateRoot();
+  } catch (error) {
+    log(error.message);
+    return false;
+  }
   await rm(LOGS, { recursive: true, force: true });
   if (fresh) {
     for (const directory of Object.values(XDG))
@@ -704,8 +912,11 @@ export async function startHarness({
   for (const directory of [...Object.values(XDG), LOGS, PROJECT]) {
     await mkdir(directory, { recursive: true, mode: 0o700 });
   }
-  await mkdir(path.join(PROJECT, ".opencode"), { recursive: true });
-  await writeFile(
+  await mkdir(path.join(PROJECT, ".opencode"), {
+    recursive: true,
+    mode: 0o700,
+  });
+  await writePrivateFile(
     path.join(PROJECT, ".opencode", "opencode.json"),
     `${JSON.stringify(harnessConfig(actualyze, { mockProbe, actualyzeProbe }), null, 2)}\n`,
   );
