@@ -19,8 +19,12 @@ jobs:
     with:
       # Development-only OpenTUI native packages that bundle FFmpeg (MIT AND
       # LGPL-2.1-or-later at 0.9.13). The plugin does not ship them.
+      # lightningcss and its native packages (MPL-2.0, a file-level copyleft
+      # at 1.33.0) come with vite, which the test runner uses. The plugin does
+      # not ship them either.
       # The action matches by name and ignores versions, so recheck the
-      # licenses whenever any @opentui/core version in the lockfile changes.
+      # licenses whenever any @opentui/core or lightningcss version in the
+      # lockfile changes.
       allow-dependencies-licenses: >-
         pkg:npm/%40opentui/core-darwin-arm64,
         pkg:npm/%40opentui/core-darwin-x64,
@@ -29,4 +33,16 @@ jobs:
         pkg:npm/%40opentui/core-linux-x64,
         pkg:npm/%40opentui/core-linux-x64-musl,
         pkg:npm/%40opentui/core-win32-arm64,
-        pkg:npm/%40opentui/core-win32-x64
+        pkg:npm/%40opentui/core-win32-x64,
+        pkg:npm/lightningcss,
+        pkg:npm/lightningcss-android-arm64,
+        pkg:npm/lightningcss-darwin-arm64,
+        pkg:npm/lightningcss-darwin-x64,
+        pkg:npm/lightningcss-freebsd-x64,
+        pkg:npm/lightningcss-linux-arm-gnueabihf,
+        pkg:npm/lightningcss-linux-arm64-gnu,
+        pkg:npm/lightningcss-linux-arm64-musl,
+        pkg:npm/lightningcss-linux-x64-gnu,
+        pkg:npm/lightningcss-linux-x64-musl,
+        pkg:npm/lightningcss-win32-arm64-msvc,
+        pkg:npm/lightningcss-win32-x64-msvc
