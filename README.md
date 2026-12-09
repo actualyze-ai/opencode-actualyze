@@ -1037,8 +1037,14 @@ relative `{file:}` path resolves against the directory of the config file.
   plugin storage, keyed by a hash of the provider ID, normalized base URL,
   probe selection, API key, and headers. Unless discovery used
   `settings.apiKey`, the key also covers the connected key the plugin used,
-  or its absence. The stored data holds model IDs and metadata, never keys
-  or headers. The plugin keeps the 128 most recent entries.
+  or its absence. The API key, headers and connected key enter that hash
+  only through an scrypt derivation. The stored data holds model IDs and
+  metadata, never keys or headers. The plugin keeps the 128 most recent
+  entries. Later releases no longer read entries saved by releases up to
+  3.1.0, which hashed those values with plain SHA-256, and remove up to
+  1,600 of them at each start. Their models appear again once the plugin
+  discovers each provider, so a provider that cannot be reached at that
+  point shows no discovered models until it can.
 - **Startup.** A file-configured Actualyze entry (`"probe": "actualyze"`,
   a base URL and an `apiKey` in your configuration) gets its stored models
   during plugin setup, before OpenCode builds its catalog, and is discovered
@@ -1129,6 +1135,54 @@ Nothing in your configuration needs to change. What changes:
     served.
   - `refresh` can answer `{ "accepted": false, "reason": "held" }`, and its
     output schema's `reason` enum includes `"held"`.
+
+## Support
+
+opencode-actualyze is maintained by Actualyze AI
+([oss@actualyze.ai](mailto:oss@actualyze.ai)).
+
+| Topic                     | Support                                                                       |
+| ------------------------- | ----------------------------------------------------------------------------- |
+| Bugs and questions        | [GitHub issues](https://github.com/actualyze-ai/opencode-actualyze/issues)    |
+| Security reports          | Private vulnerability reporting, as described in [SECURITY.md](./SECURITY.md) |
+| Security fix targets      | Critical 3 days, High 30 days, Medium 60 days, Low 90 days                    |
+| Supported package version | The latest minor release                                                      |
+| Supported hosts           | OpenCode 2, tested against OpenCode 2.1.3                                     |
+
+CI runs every change against the OpenCode packages pinned in `package.json`,
+which the E2E tests embed as their host.
+
+## Verifying Releases
+
+Releases are built and published from this repository by GitHub Actions with
+npm trusted publishing, so each version carries a registry signature and a
+signed provenance attestation that names the workflow and commit that built
+it.
+
+To verify an installed version, install it into an empty project and run
+`npm audit signatures`.
+
+```bash
+mkdir verify-opencode-actualyze && cd verify-opencode-actualyze
+npm init -y >/dev/null
+npm install --ignore-scripts opencode-actualyze@<version>
+npm audit signatures
+```
+
+The summary counts the whole installed tree and must report no invalid or
+missing signatures. To confirm that this package's own attestation was
+verified, list its entry. The command below needs npm 11.12 or later and
+`jq`.
+
+```bash
+npm audit signatures --json --include-attestations \
+  | jq '.verified[] | select(.name == "opencode-actualyze")
+        | {version, provenance: .attestations.provenance.predicateType}'
+```
+
+It must print the version you installed with the provenance type
+`https://slsa.dev/provenance/v1`. Empty output means npm found no verified
+attestation for the package.
 
 ## Contributing
 

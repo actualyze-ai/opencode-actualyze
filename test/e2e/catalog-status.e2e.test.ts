@@ -136,7 +136,7 @@ beforeAll(async () => {
   // the production origin is a test failure, answered locally.
   globalThis.fetch = (input, init) => {
     const url = input instanceof Request ? input.url : String(input);
-    if (url.startsWith(PRODUCTION_ORIGIN)) {
+    if (URL.parse(url)?.origin === PRODUCTION_ORIGIN) {
       productionRequests += 1;
       return Promise.resolve(new Response(null, { status: 599 }));
     }

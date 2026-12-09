@@ -1036,7 +1036,7 @@ export type StartupOutcome =
  */
 export function environmentCredential(key: string): `integration:${string}` {
   return `integration:${fingerprint(
-    "integration",
+    "connection",
     `env:${ACTUALYZE_ENV}\n${key}`,
   )}`;
 }
