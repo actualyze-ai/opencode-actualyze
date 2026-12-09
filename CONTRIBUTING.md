@@ -217,10 +217,10 @@ No scenario covers the network path of startup discovery against a real
 host. The `startup` scenario starts with no key connected. No scenario's
 configuration has an entry with `probe: "actualyze"`, a `baseURL` and a
 `settings.apiKey` that startup discovers. The embedded E2E lane cannot
-cover it either, because startup never sends a request on an SDK-embedded
-host. Startup sends a request only on an OpenCode release inside
-`FOLD_VERSIONS` in `src/startup.ts`. Before a release or a change to
-`FOLD_VERSIONS`, check it by hand against such a release:
+cover it either, because its host reports the SDK's default name `sdk`,
+which startup always refuses. Startup sends a request only on an OpenCode
+release inside `FOLD_VERSIONS` in `src/startup.ts`. Before a release or a
+change to `FOLD_VERSIONS`, check it by hand against such a release:
 
 1. Start the Actualyze mock with
    `node scripts/live-harness.mjs start --actualyze-mock --fresh`. It
@@ -237,9 +237,10 @@ host. Startup sends a request only on an OpenCode release inside
    first command.
 
 The check passes when that first command resolves `actualyze/team-coder`
-instead of failing with an unknown model. No stored inventory or later refresh can supply the
-model before that command resolves it, so only startup discovery can have
-made it available. Run `node scripts/live-harness.mjs stop` afterwards.
+instead of failing with an unknown model. No stored inventory or later
+refresh can supply the model before that command resolves it, so only
+startup discovery can have made it available. Run
+`node scripts/live-harness.mjs stop` afterwards.
 
 A scenario with `importKey` stores its synthetic key with
 `opencode auth import --standalone` instead, the way Actualyze Desktop's
