@@ -51,6 +51,15 @@ updates:
           - "version-update:semver-major"
           - "version-update:semver-minor"
           - "version-update:semver-patch"
+      # typescript-eslint supports TypeScript below 6.1 only
+      # (https://github.com/typescript-eslint/typescript-eslint/issues/10940),
+      # so minor and major updates of typescript stay off. Patch releases of
+      # 6.0 still arrive. Remove this entry when the hold in AGENTS.md
+      # ("Held dependency versions") is lifted.
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
+          - "version-update:semver-minor"
     groups:
       # A dependency goes to the first group it matches. The exclude-patterns
       # below are kept anyway, so no group's meaning depends on order.
