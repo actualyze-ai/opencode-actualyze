@@ -28,7 +28,8 @@
  * Comments and trailing commas are accepted as OpenCode accepts them.
  * Startup discovery runs on OpenCode 2.4.5 and every later release and
  * assumes later releases load configuration as 2.4.6 does (see
- * `FOLD_VERSIONS`).
+ * `FOLD_VERSIONS`). On Windows it stops at 2.6.0, which can read Group
+ * Policy (see `readsGroupPolicy`).
  *
  * An entry is discovered unless a source the plugin cannot fold could set
  * its base URL, key or probe. Such an entry is still served from storage,
@@ -104,11 +105,19 @@ export interface ConfigSources {
  * system directory.
  *
  * There is no upper bound. Startup assumes every later release loads
- * configuration as 2.4.6 does. If a later release changes that, startup
- * can send the key to a base URL that release no longer uses, until the
- * plugin is updated. Nothing watches for such a change.
+ * configuration as 2.4.6 does, apart from Windows Group Policy (see
+ * `readsGroupPolicy`). If a later release changes that, startup can send
+ * the key to a base URL that release no longer uses, until the plugin is
+ * updated. Nothing watches for such a change.
  */
 export const FOLD_VERSIONS = { min: [2, 4, 5] } as const;
+
+/**
+ * The first OpenCode release that reads managed configuration from Windows
+ * Group Policy (`ConfigDiscovery.registryKey`,
+ * `HKLM\SOFTWARE\Policies\opencode`).
+ */
+const GROUP_POLICY_VERSION = [2, 6, 0] as const;
 
 function compareVersions(a: readonly number[], b: readonly number[]): number {
   for (let i = 0; i < 3; i += 1) {
@@ -126,6 +135,22 @@ function compareVersions(a: readonly number[], b: readonly number[]): number {
 const SEMVER =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
+interface ParsedVersion {
+  /** `major`, `minor` and `patch`. */
+  readonly core: readonly number[];
+  readonly prerelease: boolean;
+}
+
+/** `version` parsed, or `undefined` when it is not a semantic version. */
+function parseVersion(version: string): ParsedVersion | undefined {
+  const match = SEMVER.exec(version);
+  if (!match) return undefined;
+  return {
+    core: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] !== undefined,
+  };
+}
+
 /**
  * Whether `version` is at or above `FOLD_VERSIONS.min` by semantic version
  * precedence. A pre-release ranks below its release, so `2.4.5-rc.1` is
@@ -133,11 +158,32 @@ const SEMVER =
  * semantic version, such as `unknown` or `local`, is not.
  */
 export function atLeastFoldMinimum(version: string): boolean {
-  const match = SEMVER.exec(version);
-  if (!match) return false;
-  const core = [Number(match[1]), Number(match[2]), Number(match[3])];
-  const order = compareVersions(core, FOLD_VERSIONS.min);
-  return order > 0 || (order === 0 && match[4] === undefined);
+  const parsed = parseVersion(version);
+  if (!parsed) return false;
+  const order = compareVersions(parsed.core, FOLD_VERSIONS.min);
+  return order > 0 || (order === 0 && !parsed.prerelease);
+}
+
+/**
+ * Whether the host may read managed configuration from Windows Group
+ * Policy. OpenCode 2.6.0 and later do on Windows and rank it above every
+ * other source, so it can replace a base URL startup read elsewhere.
+ * Startup does not read the registry and cannot tell whether a policy is
+ * set. A pre-release of 2.6.0 may already read it, so it counts too, and so
+ * does a version that cannot be compared.
+ */
+export function readsGroupPolicy(
+  platform: NodeJS.Platform,
+  app: unknown,
+): boolean {
+  if (platform !== "win32") return false;
+  const version =
+    typeof app === "object" && app !== null
+      ? (app as { version?: unknown }).version
+      : undefined;
+  const parsed =
+    typeof version === "string" ? parseVersion(version) : undefined;
+  return !parsed || compareVersions(parsed.core, GROUP_POLICY_VERSION) >= 0;
 }
 
 /**
@@ -831,6 +877,8 @@ function projectDirectories(
  * 7. `opencode.json(c)` in the system directory (`/Library/Application
  *    Support/opencode`, `/etc/opencode` or `%ProgramData%\opencode`).
  * 8. On macOS, the MDM managed preference plist, which is not folded.
+ * 9. On Windows, from OpenCode 2.6.0, Group Policy, which is not folded
+ *    (see `readsGroupPolicy`).
  *
  * `OPENCODE_CONFIG_PROJECT_DISABLE` set to `1` or `true` turns off 3 to 5.
  * Its alias `OPENCODE_DISABLE_PROJECT_CONFIG` counts only when it is
@@ -840,11 +888,12 @@ function projectDirectories(
  * `unfolded` names the providers whose effective settings startup cannot
  * establish. It is every provider when the host's fold is not the one
  * reproduced here (`hostFoldMatches`), when a managed preference plist may
- * exist, or when a config path cannot be checked, read or parsed. It names
- * a provider when the overlay sets or disables it, when a V1 `provider`
- * block sets it, or when OpenCode's provider schema could reject one of its
- * entries. Managed policies, integration (Console) documents and well-known
- * documents load below 1, so a setting that 1 to 8 set wins over theirs.
+ * exist, when the host may read Group Policy, or when a config path cannot
+ * be checked, read or parsed. It names a provider when the overlay sets or
+ * disables it, when a V1 `provider` block sets it, or when OpenCode's
+ * provider schema could reject one of its entries. Managed policies,
+ * integration (Console) documents and well-known documents load below 1, so
+ * a setting that 1 to 9 set wins over theirs.
  */
 export function readConfiguration(sources: ConfigSources): Configuration {
   const { env, cwd } = sources;
@@ -940,6 +989,7 @@ export function readConfiguration(sources: ConfigSources): Configuration {
     sources.preferences ??
     (platform === "darwin" ? preferencePaths(currentUser()) : []);
   if (hasManagedPreferences(preferences)) all = true;
+  if (readsGroupPolicy(platform, sources.app)) all = true;
 
   return { documents, unfolded: all ? "all" : affected };
 }

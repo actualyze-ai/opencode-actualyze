@@ -394,13 +394,15 @@ against that entry's own base URL and nothing else, within
 `startupTimeoutMs` (5 seconds). So on OpenCode 2.4.5 or later a one-shot
 `opencode run -m <id>/<model>` and `opencode models` work as the first
 command of a start, on the background service and on a private server
-(`--standalone`), from the first start after install. A timeout or failure
-changes nothing. The start goes on and background discovery fills the
-models in later as before. The built-in `actualyze` provider is not covered
-when its key is a connected integration key with no config entry. It gets
-its models once loading finishes.
+(`--standalone`), from the first start after install. On Windows this holds
+only before OpenCode 2.6.0. A timeout or failure changes nothing. The start
+goes on and background discovery fills the models in later as before. The
+built-in `actualyze` provider is not covered when its key is a connected
+integration key with no config entry. It gets its models once loading
+finishes.
 
-Startup discovery runs on OpenCode 2.4.5 and every later release. It
+Startup discovery runs on OpenCode 2.4.5 and every later release. On
+Windows it runs only before 2.6.0, whose pre-releases are left out too. It
 assumes that later releases load configuration as 2.4.6 does. If a later
 release changes how it loads configuration, startup can send the key to a
 base URL that release no longer uses, until the plugin is updated. Nothing
@@ -441,6 +443,9 @@ loading finishes. The request is skipped for every entry in these cases:
   or later is accepted.
 - A macOS managed preferences profile (`ai.opencode.managed.plist`) is
   installed.
+- OpenCode is 2.6.0 or later, or a pre-release of 2.6.0, on Windows. From
+  that release, Windows Group Policy can set OpenCode's configuration above
+  every other source, and the plugin does not read it.
 - A config path cannot be checked, read or parsed. The plugin's parser is
   at least as strict as OpenCode's, so text OpenCode might read
   differently counts as unparsed. That includes a number too large to be

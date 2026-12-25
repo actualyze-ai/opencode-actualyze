@@ -71,6 +71,7 @@ import {
   pathKind,
   readConfiguration,
   readConfiguredEntries,
+  readsGroupPolicy,
   startupDiscovery,
   substitute,
   type ConfiguredEntry,
@@ -245,6 +246,39 @@ describe("atLeastFoldMinimum", () => {
     "2.4.6-01",
   ])("refuses %j, which is not a semantic version", (version) => {
     expect(atLeastFoldMinimum(version)).toBe(false);
+  });
+});
+
+describe("readsGroupPolicy", () => {
+  it.each([
+    ["2.4.5", false],
+    ["2.5.99", false],
+    ["2.6.0-beta.1", true],
+    ["2.6.0", true],
+    ["2.6.1", true],
+    ["2.10.0", true],
+    ["3.0.0", true],
+  ])("on Windows, answers for OpenCode %s: %s", (version, expected) => {
+    expect(readsGroupPolicy("win32", { name: "cli", version })).toBe(expected);
+  });
+
+  it.each([
+    ["no app", undefined],
+    ["a null app", null],
+    ["an app without a version", { name: "cli" }],
+    ["a version that is not a string", { name: "cli", version: 2.5 }],
+    ["a version that is not semantic", { name: "cli", version: "local" }],
+  ])("on Windows, counts %s as a possible reader", (_name, app) => {
+    expect(readsGroupPolicy("win32", app)).toBe(true);
+  });
+
+  it.each([
+    ["darwin", "2.6.0"],
+    ["linux", "2.6.0"],
+    ["darwin", "local"],
+    ["linux", "local"],
+  ] as const)("on %s, answers false for OpenCode %s", (platform, version) => {
+    expect(readsGroupPolicy(platform, { name: "cli", version })).toBe(false);
   });
 });
 
@@ -497,6 +531,43 @@ describe("readConfiguration", () => {
     ).toBe("all");
   });
 
+  it.each([
+    ["win32", "2.4.5", false],
+    ["win32", "2.5.1", false],
+    ["win32", "2.6.0-beta.1", true],
+    ["win32", "2.6.0", true],
+    ["darwin", "2.6.0", false],
+    ["linux", "2.6.0", false],
+  ] as const)(
+    "on %s with OpenCode %s, marks every provider unfolded: %s",
+    (platform, version, all) => {
+      expect(
+        readConfiguration({
+          ...sources(),
+          platform,
+          app: { name: "cli", version },
+        }).unfolded,
+      ).toEqual(all ? "all" : new Set());
+    },
+  );
+
+  it("takes the platform from the process when the sources name none", () => {
+    const platform = vi.spyOn(process, "platform", "get");
+    try {
+      const unfoldedOn = (value: NodeJS.Platform) => {
+        platform.mockReturnValue(value);
+        return readConfiguration({
+          ...sources(),
+          app: { name: "cli", version: "2.6.0" },
+        }).unfolded;
+      };
+      expect(unfoldedOn("win32")).toBe("all");
+      expect(unfoldedOn("linux")).toEqual(new Set());
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("marks every provider unfolded when a managed preference plist exists, the overlay or a source file does not parse", () => {
     write(plist, "<plist/>");
     expect(readConfiguration(sources()).unfolded).toBe("all");
@@ -696,6 +767,31 @@ describe("readConfiguredEntries", () => {
       ["actualyze-stage", true],
     ]);
   });
+
+  it.each([
+    ["2.5.1", true],
+    ["2.6.0", false],
+  ])(
+    "on Windows with OpenCode %s, lists the entry with confirmed %s",
+    (version, confirmed) => {
+      write(path.join(cwd, "opencode.json"), actualyzeAt(BASE));
+      expect(
+        readConfiguredEntries({
+          ...sources(),
+          platform: "win32",
+          app: { name: "cli", version },
+        }),
+      ).toEqual([
+        {
+          providerID: "actualyze",
+          baseURL: BASE,
+          apiKey: "k",
+          probe: ACTUALYZE_PROBE_ID,
+          confirmed,
+        },
+      ]);
+    },
+  );
 });
 
 describe("startup from the configuration files", () => {
@@ -791,6 +887,26 @@ describe("startup from the configuration files", () => {
       discover,
     });
     expect(outcomes.map((o) => o.source)).toEqual(["skipped"]);
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  it("sends no request on Windows with OpenCode 2.6.0, where Group Policy could replace the base URL", async () => {
+    write(path.join(cwd, "opencode.json"), actualyzeAt(BASE));
+    const discover = vi.fn();
+    const outcomes = await startupDiscovery({
+      entries: readConfiguredEntries({
+        ...sources(),
+        platform: "win32",
+        app: { name: "cli", version: "2.6.0" },
+      }),
+      store: createStore(),
+      state: createTransformState(),
+      timeoutMs: 5000,
+      discover,
+    });
+    expect(outcomes).toEqual([
+      { providerID: "actualyze", source: "skipped", reason: "unconfirmed" },
+    ]);
     expect(discover).not.toHaveBeenCalled();
   });
 
