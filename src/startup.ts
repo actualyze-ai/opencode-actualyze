@@ -1077,8 +1077,9 @@ export interface StartupDeps {
   readonly timeoutMs: number;
   /**
    * The value of the Actualyze integration's environment variable
-   * (`ACTUALYZE_API_KEY`), when set: the `actualyze` entry whose key is that
-   * value is also seeded under the integration credential the host resolves.
+   * (`ACTUALYZE_API_KEY`), when set: the binding of the `actualyze` entry
+   * whose key is that value is also looked up and seeded under the
+   * integration credential the host resolves.
    */
   readonly integrationEnvKey?: string | undefined;
   readonly discover?: (
@@ -1118,6 +1119,18 @@ export function environmentCredential(key: string): `integration:${string}` {
   )}`;
 }
 
+/** The binding whose discovery completed last, `first` when they tie. */
+function newerBinding(
+  first: Binding | undefined,
+  second: Binding | undefined,
+): Binding | undefined {
+  if (!first || !second) return first ?? second;
+  return Date.parse(second.inventory.completedAt) >
+    Date.parse(first.inventory.completedAt)
+    ? second
+    : first;
+}
+
 /**
  * Serve each configured entry before the first model transform: its stored
  * binding when the store holds one for the entry's endpoint and key, else,
@@ -1132,8 +1145,9 @@ export function environmentCredential(key: string): `integration:${string}` {
  * A binding is filed under the entry's `settings.apiKey` credential. For the
  * `actualyze` provider whose key is also the integration's environment key,
  * it can be filed under that credential instead, so a stored binding is
- * looked up under both, and a discovered one is seeded under both. The first
- * sync keeps whichever the host resolves and replaces the other.
+ * looked up under both and the newer one served, and a discovered one is
+ * seeded under both. The first sync keeps whichever the host resolves and
+ * replaces the other.
  */
 export async function startupDiscovery(
   deps: StartupDeps,
@@ -1148,8 +1162,9 @@ export async function startupDiscovery(
       headers: entry.headers,
     });
     // The host resolves the integration's environment connection before
-    // `settings.apiKey`, so a session files the inventory for this same key
-    // and endpoint under that credential when both hold the same key.
+    // `settings.apiKey`, so when both hold the same key, a session files the
+    // inventory for this key and endpoint under the environment credential
+    // and leaves an older one under `settings.apiKey` as it is.
     const environment =
       entry.providerID === ACTUALYZE_INTEGRATION_ID &&
       deps.integrationEnvKey !== undefined &&
@@ -1160,9 +1175,13 @@ export async function startupDiscovery(
       if (environment === undefined) return undefined;
       const { key } = credentialKeys(keys, environment);
       deps.store.verify(key, environment);
-      return deps.store.served(key);
+      const binding = deps.store.served(key);
+      return binding?.credential === environment ? binding : undefined;
     };
-    const stored = deps.store.served(keys.key) ?? storedForEnvironment();
+    const stored = newerBinding(
+      deps.store.served(keys.key),
+      storedForEnvironment(),
+    );
     if (stored) {
       deps.state.active.set(entry.providerID, stored);
       return { providerID: entry.providerID, source: "stored" };

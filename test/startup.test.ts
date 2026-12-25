@@ -1018,11 +1018,12 @@ describe("startupDiscovery", () => {
   const storedUnder = (
     e: ConfiguredEntry,
     credential: Binding["credential"],
+    completedAt = "2026-11-10T00:00:00.000Z",
   ): Binding => ({
     ...credentialKeys(keysOf(e), credential),
     providerID: e.providerID,
     credential,
-    inventory: inventory(["gpt-4o"]),
+    inventory: { ...inventory(["gpt-4o"]), completedAt },
   });
 
   it("serves a stored binding for the entry's endpoint and key without any request", async () => {
@@ -1074,23 +1075,65 @@ describe("startupDiscovery", () => {
     expect(discover).not.toHaveBeenCalled();
   });
 
-  it("serves the inventory stored under settings.apiKey when one is stored under the environment credential too", async () => {
+  const EARLIER = "2026-11-10T00:00:00.000Z";
+  const LATER = "2026-11-11T00:00:00.000Z";
+  it.each([
+    ["the environment one is newer", EARLIER, LATER, "environment"],
+    ["the settings one is newer", LATER, EARLIER, "settings"],
+    ["both completed at the same time", EARLIER, EARLIER, "settings"],
+  ] as const)(
+    "with an inventory stored under both credentials, when %s (settings %s, environment %s), serves the %s one",
+    async (_name, settingsAt, environmentAt, served) => {
+      const store = createStore();
+      const state = createTransformState();
+      const stored = {
+        settings: storedUnder(entry, "settings", settingsAt),
+        environment: storedUnder(
+          entry,
+          environmentCredential("k1"),
+          environmentAt,
+        ),
+      };
+      store.seed(stored.settings);
+      store.seed(stored.environment);
+      const discover = vi.fn(ok([]));
+      const outcomes = await startupDiscovery({
+        entries: [entry],
+        store,
+        state,
+        timeoutMs: 5000,
+        integrationEnvKey: "k1",
+        discover,
+      });
+      expect(outcomes).toEqual([{ providerID: "actualyze", source: "stored" }]);
+      expect(state.active.get("actualyze")).toBe(stored[served]);
+      expect(discover).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not serve a record found under the environment store key whose own credential is another one", async () => {
     const store = createStore();
     const state = createTransformState();
-    const settings = storedUnder(entry, "settings");
-    store.seed(storedUnder(entry, environmentCredential("k1")));
-    store.seed(settings);
+    const mismatched: Binding = {
+      ...storedUnder(entry, environmentCredential("k1")),
+      credential: "settings",
+    };
+    store.seed(mismatched);
+    // The store serves a record marked `settings` without verification.
+    expect(store.served(mismatched.key)).toBe(mismatched);
     const discover = vi.fn(ok([]));
     const outcomes = await startupDiscovery({
-      entries: [entry],
+      entries: [{ ...entry, confirmed: false }],
       store,
       state,
       timeoutMs: 5000,
       integrationEnvKey: "k1",
       discover,
     });
-    expect(outcomes).toEqual([{ providerID: "actualyze", source: "stored" }]);
-    expect(state.active.get("actualyze")).toBe(settings);
+    expect(outcomes).toEqual([
+      { providerID: "actualyze", source: "skipped", reason: "unconfirmed" },
+    ]);
+    expect(state.active.size).toBe(0);
     expect(discover).not.toHaveBeenCalled();
   });
 
