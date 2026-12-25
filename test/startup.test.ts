@@ -1014,6 +1014,16 @@ describe("startupDiscovery", () => {
       _target: DiscoveryTarget,
       _signal: AbortSignal,
     ): Promise<DiscoveryResult> => ({ ok: true, inventory: inventory(ids) });
+  /** An inventory for the entry's endpoint and key, filed under `credential`. */
+  const storedUnder = (
+    e: ConfiguredEntry,
+    credential: Binding["credential"],
+  ): Binding => ({
+    ...credentialKeys(keysOf(e), credential),
+    providerID: e.providerID,
+    credential,
+    inventory: inventory(["gpt-4o"]),
+  });
 
   it("serves a stored binding for the entry's endpoint and key without any request", async () => {
     const store = createStore();
@@ -1039,6 +1049,81 @@ describe("startupDiscovery", () => {
     expect(state.active.get("actualyze")).toBe(stored);
     expect(discover).not.toHaveBeenCalled();
   });
+
+  it("serves an inventory stored under the integration's environment credential when the key is the environment key, confirmed or not, without any request", async () => {
+    const store = createStore();
+    const stored = storedUnder(entry, environmentCredential("k1"));
+    store.seed(stored);
+    expect(store.served(stored.key)).toBeUndefined();
+    const discover = vi.fn(ok([]));
+    // Locations of one process share the store, so the first start finds the
+    // binding unverified and the second finds it already verified.
+    for (const confirmed of [false, true]) {
+      const state = createTransformState();
+      const outcomes = await startupDiscovery({
+        entries: [{ ...entry, confirmed }],
+        store,
+        state,
+        timeoutMs: 5000,
+        integrationEnvKey: "k1",
+        discover,
+      });
+      expect(outcomes).toEqual([{ providerID: "actualyze", source: "stored" }]);
+      expect(state.active.get("actualyze")).toBe(stored);
+    }
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  it("serves the inventory stored under settings.apiKey when one is stored under the environment credential too", async () => {
+    const store = createStore();
+    const state = createTransformState();
+    const settings = storedUnder(entry, "settings");
+    store.seed(storedUnder(entry, environmentCredential("k1")));
+    store.seed(settings);
+    const discover = vi.fn(ok([]));
+    const outcomes = await startupDiscovery({
+      entries: [entry],
+      store,
+      state,
+      timeoutMs: 5000,
+      integrationEnvKey: "k1",
+      discover,
+    });
+    expect(outcomes).toEqual([{ providerID: "actualyze", source: "stored" }]);
+    expect(state.active.get("actualyze")).toBe(settings);
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the environment key is unset", "actualyze", undefined],
+    ["the environment key is not the entry's key", "actualyze", "other"],
+    ["the provider is not actualyze", "actualyze-stage", "k1"],
+  ])(
+    "skips an unconfirmed entry with an inventory stored under an environment credential when %s",
+    async (_name, providerID, integrationEnvKey) => {
+      const store = createStore();
+      const state = createTransformState();
+      const unconfirmed = { ...entry, providerID, confirmed: false };
+      // A session files an inventory under the key the environment held at
+      // the time, so the store can hold one for each of them.
+      for (const key of ["k1", "other"])
+        store.seed(storedUnder(unconfirmed, environmentCredential(key)));
+      const discover = vi.fn(ok([]));
+      const outcomes = await startupDiscovery({
+        entries: [unconfirmed],
+        store,
+        state,
+        timeoutMs: 5000,
+        integrationEnvKey,
+        discover,
+      });
+      expect(outcomes).toEqual([
+        { providerID, source: "skipped", reason: "unconfirmed" },
+      ]);
+      expect(state.active.size).toBe(0);
+      expect(discover).not.toHaveBeenCalled();
+    },
+  );
 
   it("discovers with the entry's own base URL and key, seeds the store, serves and persists the binding", async () => {
     const store = createStore();

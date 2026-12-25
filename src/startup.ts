@@ -1121,17 +1121,19 @@ export function environmentCredential(key: string): `integration:${string}` {
 /**
  * Serve each configured entry before the first model transform: its stored
  * binding when the store holds one for the entry's endpoint and key, else,
- * for a `confirmed` entry only, the result of one discovery job against
- * the entry's own base URL with
- * the entry's own key, started through the store so it shares an in-flight
- * job for the same key, honours the store's throttle and the server's
- * retry hint, and records a failure as every other discovery does. The
- * entries run concurrently, each bounded by `timeoutMs`, so `setup` waits
- * at most one budget. A failure or timeout changes nothing else; the
- * refresher discovers later as before. The binding is served as the entry's
- * `settings.apiKey` credential, and, for the `actualyze` provider whose key
- * is the integration's environment key, seeded under that credential too;
- * the first sync keeps whichever the host resolves and replaces the other.
+ * for a `confirmed` entry only, the result of one discovery job against the
+ * entry's own base URL with the entry's own key, started through the store
+ * so it shares an in-flight job for the same key, honours the store's
+ * throttle and the server's retry hint, and records a failure as every other
+ * discovery does. The entries run concurrently, each bounded by
+ * `timeoutMs`, so `setup` waits at most one budget. A failure or timeout
+ * changes nothing else; the refresher discovers later as before.
+ *
+ * A binding is filed under the entry's `settings.apiKey` credential. For the
+ * `actualyze` provider whose key is also the integration's environment key,
+ * it can be filed under that credential instead, so a stored binding is
+ * looked up under both, and a discovered one is seeded under both. The first
+ * sync keeps whichever the host resolves and replaces the other.
  */
 export async function startupDiscovery(
   deps: StartupDeps,
@@ -1145,7 +1147,22 @@ export async function startupDiscovery(
       apiKey: entry.apiKey,
       headers: entry.headers,
     });
-    const stored = deps.store.served(keys.key);
+    // The host resolves the integration's environment connection before
+    // `settings.apiKey`, so a session files the inventory for this same key
+    // and endpoint under that credential when both hold the same key.
+    const environment =
+      entry.providerID === ACTUALYZE_INTEGRATION_ID &&
+      deps.integrationEnvKey !== undefined &&
+      deps.integrationEnvKey === entry.apiKey
+        ? environmentCredential(entry.apiKey)
+        : undefined;
+    const storedForEnvironment = (): Binding | undefined => {
+      if (environment === undefined) return undefined;
+      const { key } = credentialKeys(keys, environment);
+      deps.store.verify(key, environment);
+      return deps.store.served(key);
+    };
+    const stored = deps.store.served(keys.key) ?? storedForEnvironment();
     if (stored) {
       deps.state.active.set(entry.providerID, stored);
       return { providerID: entry.providerID, source: "stored" };
@@ -1191,16 +1208,11 @@ export async function startupDiscovery(
         reason: deps.store.state(keys.key)?.failure?.kind ?? "error",
       };
     const seeded: Binding[] = [binding];
-    if (
-      entry.providerID === ACTUALYZE_INTEGRATION_ID &&
-      deps.integrationEnvKey !== undefined &&
-      deps.integrationEnvKey === entry.apiKey
-    ) {
-      const credential = environmentCredential(entry.apiKey);
+    if (environment !== undefined) {
       const twin: Binding = {
         ...binding,
-        key: credentialKeys(keys, credential).key,
-        credential,
+        key: credentialKeys(keys, environment).key,
+        credential: environment,
       };
       deps.store.seed(twin);
       seeded.push(twin);
