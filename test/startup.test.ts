@@ -71,6 +71,7 @@ import {
   pathKind,
   readConfiguration,
   readConfiguredEntries,
+  readsGroupPolicy,
   startupDiscovery,
   substitute,
   type ConfiguredEntry,
@@ -245,6 +246,39 @@ describe("atLeastFoldMinimum", () => {
     "2.4.6-01",
   ])("refuses %j, which is not a semantic version", (version) => {
     expect(atLeastFoldMinimum(version)).toBe(false);
+  });
+});
+
+describe("readsGroupPolicy", () => {
+  it.each([
+    ["2.4.5", false],
+    ["2.5.99", false],
+    ["2.6.0-beta.1", true],
+    ["2.6.0", true],
+    ["2.6.1", true],
+    ["2.10.0", true],
+    ["3.0.0", true],
+  ])("on Windows, answers for OpenCode %s: %s", (version, expected) => {
+    expect(readsGroupPolicy("win32", { name: "cli", version })).toBe(expected);
+  });
+
+  it.each([
+    ["no app", undefined],
+    ["a null app", null],
+    ["an app without a version", { name: "cli" }],
+    ["a version that is not a string", { name: "cli", version: 2.5 }],
+    ["a version that is not semantic", { name: "cli", version: "local" }],
+  ])("on Windows, counts %s as a possible reader", (_name, app) => {
+    expect(readsGroupPolicy("win32", app)).toBe(true);
+  });
+
+  it.each([
+    ["darwin", "2.6.0"],
+    ["linux", "2.6.0"],
+    ["darwin", "local"],
+    ["linux", "local"],
+  ] as const)("on %s, answers false for OpenCode %s", (platform, version) => {
+    expect(readsGroupPolicy(platform, { name: "cli", version })).toBe(false);
   });
 });
 
@@ -497,6 +531,43 @@ describe("readConfiguration", () => {
     ).toBe("all");
   });
 
+  it.each([
+    ["win32", "2.4.5", false],
+    ["win32", "2.5.1", false],
+    ["win32", "2.6.0-beta.1", true],
+    ["win32", "2.6.0", true],
+    ["darwin", "2.6.0", false],
+    ["linux", "2.6.0", false],
+  ] as const)(
+    "on %s with OpenCode %s, marks every provider unfolded: %s",
+    (platform, version, all) => {
+      expect(
+        readConfiguration({
+          ...sources(),
+          platform,
+          app: { name: "cli", version },
+        }).unfolded,
+      ).toEqual(all ? "all" : new Set());
+    },
+  );
+
+  it("takes the platform from the process when the sources name none", () => {
+    const platform = vi.spyOn(process, "platform", "get");
+    try {
+      const unfoldedOn = (value: NodeJS.Platform) => {
+        platform.mockReturnValue(value);
+        return readConfiguration({
+          ...sources(),
+          app: { name: "cli", version: "2.6.0" },
+        }).unfolded;
+      };
+      expect(unfoldedOn("win32")).toBe("all");
+      expect(unfoldedOn("linux")).toEqual(new Set());
+    } finally {
+      platform.mockRestore();
+    }
+  });
+
   it("marks every provider unfolded when a managed preference plist exists, the overlay or a source file does not parse", () => {
     write(plist, "<plist/>");
     expect(readConfiguration(sources()).unfolded).toBe("all");
@@ -696,6 +767,31 @@ describe("readConfiguredEntries", () => {
       ["actualyze-stage", true],
     ]);
   });
+
+  it.each([
+    ["2.5.1", true],
+    ["2.6.0", false],
+  ])(
+    "on Windows with OpenCode %s, lists the entry with confirmed %s",
+    (version, confirmed) => {
+      write(path.join(cwd, "opencode.json"), actualyzeAt(BASE));
+      expect(
+        readConfiguredEntries({
+          ...sources(),
+          platform: "win32",
+          app: { name: "cli", version },
+        }),
+      ).toEqual([
+        {
+          providerID: "actualyze",
+          baseURL: BASE,
+          apiKey: "k",
+          probe: ACTUALYZE_PROBE_ID,
+          confirmed,
+        },
+      ]);
+    },
+  );
 });
 
 describe("startup from the configuration files", () => {
@@ -791,6 +887,26 @@ describe("startup from the configuration files", () => {
       discover,
     });
     expect(outcomes.map((o) => o.source)).toEqual(["skipped"]);
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  it("sends no request on Windows with OpenCode 2.6.0, where Group Policy could replace the base URL", async () => {
+    write(path.join(cwd, "opencode.json"), actualyzeAt(BASE));
+    const discover = vi.fn();
+    const outcomes = await startupDiscovery({
+      entries: readConfiguredEntries({
+        ...sources(),
+        platform: "win32",
+        app: { name: "cli", version: "2.6.0" },
+      }),
+      store: createStore(),
+      state: createTransformState(),
+      timeoutMs: 5000,
+      discover,
+    });
+    expect(outcomes).toEqual([
+      { providerID: "actualyze", source: "skipped", reason: "unconfirmed" },
+    ]);
     expect(discover).not.toHaveBeenCalled();
   });
 
@@ -898,6 +1014,17 @@ describe("startupDiscovery", () => {
       _target: DiscoveryTarget,
       _signal: AbortSignal,
     ): Promise<DiscoveryResult> => ({ ok: true, inventory: inventory(ids) });
+  /** An inventory for the entry's endpoint and key, filed under `credential`. */
+  const storedUnder = (
+    e: ConfiguredEntry,
+    credential: Binding["credential"],
+    completedAt = "2026-11-10T00:00:00.000Z",
+  ): Binding => ({
+    ...credentialKeys(keysOf(e), credential),
+    providerID: e.providerID,
+    credential,
+    inventory: { ...inventory(["gpt-4o"]), completedAt },
+  });
 
   it("serves a stored binding for the entry's endpoint and key without any request", async () => {
     const store = createStore();
@@ -923,6 +1050,123 @@ describe("startupDiscovery", () => {
     expect(state.active.get("actualyze")).toBe(stored);
     expect(discover).not.toHaveBeenCalled();
   });
+
+  it("serves an inventory stored under the integration's environment credential when the key is the environment key, confirmed or not, without any request", async () => {
+    const store = createStore();
+    const stored = storedUnder(entry, environmentCredential("k1"));
+    store.seed(stored);
+    expect(store.served(stored.key)).toBeUndefined();
+    const discover = vi.fn(ok([]));
+    // Locations of one process share the store, so the first start finds the
+    // binding unverified and the second finds it already verified.
+    for (const confirmed of [false, true]) {
+      const state = createTransformState();
+      const outcomes = await startupDiscovery({
+        entries: [{ ...entry, confirmed }],
+        store,
+        state,
+        timeoutMs: 5000,
+        integrationEnvKey: "k1",
+        discover,
+      });
+      expect(outcomes).toEqual([{ providerID: "actualyze", source: "stored" }]);
+      expect(state.active.get("actualyze")).toBe(stored);
+    }
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  const EARLIER = "2026-11-10T00:00:00.000Z";
+  const LATER = "2026-11-11T00:00:00.000Z";
+  it.each([
+    ["the environment one is newer", EARLIER, LATER, "environment"],
+    ["the settings one is newer", LATER, EARLIER, "settings"],
+    ["both completed at the same time", EARLIER, EARLIER, "settings"],
+  ] as const)(
+    "with an inventory stored under both credentials, when %s (settings %s, environment %s), serves the %s one",
+    async (_name, settingsAt, environmentAt, served) => {
+      const store = createStore();
+      const state = createTransformState();
+      const stored = {
+        settings: storedUnder(entry, "settings", settingsAt),
+        environment: storedUnder(
+          entry,
+          environmentCredential("k1"),
+          environmentAt,
+        ),
+      };
+      store.seed(stored.settings);
+      store.seed(stored.environment);
+      const discover = vi.fn(ok([]));
+      const outcomes = await startupDiscovery({
+        entries: [entry],
+        store,
+        state,
+        timeoutMs: 5000,
+        integrationEnvKey: "k1",
+        discover,
+      });
+      expect(outcomes).toEqual([{ providerID: "actualyze", source: "stored" }]);
+      expect(state.active.get("actualyze")).toBe(stored[served]);
+      expect(discover).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not serve a record found under the environment store key whose own credential is another one", async () => {
+    const store = createStore();
+    const state = createTransformState();
+    const mismatched: Binding = {
+      ...storedUnder(entry, environmentCredential("k1")),
+      credential: "settings",
+    };
+    store.seed(mismatched);
+    // The store serves a record marked `settings` without verification.
+    expect(store.served(mismatched.key)).toBe(mismatched);
+    const discover = vi.fn(ok([]));
+    const outcomes = await startupDiscovery({
+      entries: [{ ...entry, confirmed: false }],
+      store,
+      state,
+      timeoutMs: 5000,
+      integrationEnvKey: "k1",
+      discover,
+    });
+    expect(outcomes).toEqual([
+      { providerID: "actualyze", source: "skipped", reason: "unconfirmed" },
+    ]);
+    expect(state.active.size).toBe(0);
+    expect(discover).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the environment key is unset", "actualyze", undefined],
+    ["the environment key is not the entry's key", "actualyze", "other"],
+    ["the provider is not actualyze", "actualyze-stage", "k1"],
+  ])(
+    "skips an unconfirmed entry with an inventory stored under an environment credential when %s",
+    async (_name, providerID, integrationEnvKey) => {
+      const store = createStore();
+      const state = createTransformState();
+      const unconfirmed = { ...entry, providerID, confirmed: false };
+      // A session files an inventory under the key the environment held at
+      // the time, so the store can hold one for each of them.
+      for (const key of ["k1", "other"])
+        store.seed(storedUnder(unconfirmed, environmentCredential(key)));
+      const discover = vi.fn(ok([]));
+      const outcomes = await startupDiscovery({
+        entries: [unconfirmed],
+        store,
+        state,
+        timeoutMs: 5000,
+        integrationEnvKey,
+        discover,
+      });
+      expect(outcomes).toEqual([
+        { providerID, source: "skipped", reason: "unconfirmed" },
+      ]);
+      expect(state.active.size).toBe(0);
+      expect(discover).not.toHaveBeenCalled();
+    },
+  );
 
   it("discovers with the entry's own base URL and key, seeds the store, serves and persists the binding", async () => {
     const store = createStore();

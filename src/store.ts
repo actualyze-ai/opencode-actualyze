@@ -110,7 +110,9 @@ export interface DiscoveryStore {
   unsubscribe(key: string, subscriber: Subscriber): void;
   /**
    * Add a persisted binding to an entry that has none. Bindings that depend
-   * on an integration credential stay unverified until {@link verify}.
+   * on an integration credential stay unverified until {@link verify}. The
+   * refresher calls it with the credential the host resolved, and startup
+   * discovery with the environment credential it derives from the key.
    */
   seed(binding: Binding): void;
   /** Promote an unverified binding when the credential matches; drop it otherwise. */
