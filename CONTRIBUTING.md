@@ -10,7 +10,7 @@
 - npm.
 - For the live harness and the live TUI scenarios only: an installed
   OpenCode 2 CLI (`opencode`). The scripts were last run against 2.1.3, while
-  the unit and E2E lanes test against 2.4.6. The TUI scenarios drive it
+  the unit and E2E lanes test against 2.5.1. The TUI scenarios drive it
   through [tuistory](https://www.npmjs.com/package/tuistory), which
   `npm install` adds as a dev dependency.
 
@@ -45,13 +45,15 @@ npm run test:coverage # unit tests with coverage
 npm run compile       # tsup → dist/ with type declarations
 npm run compile:dev   # tsup → dist/ without declarations
 npm run check:dist    # fail on runtime @opencode/* or effect imports in dist/
+npm run load-test     # load the packed plugin in real OpenCode releases
 npm run build         # same as check
 ```
 
 ## Testing
 
-There are two automated lanes, both part of `npm run check`, and two manual
-lanes: the live harness and the live TUI scenarios.
+There are three automated lanes. `npm run check` runs the unit tests and the
+embedded-host E2E tests, and CI and every release also run the load test.
+The live harness and the live TUI scenarios are run by hand.
 
 ### Unit tests
 
@@ -72,6 +74,46 @@ The tests start an in-process OpenCode host through `@opencode/sdk`, load
 over HTTP, and check the host's own model list and the plugin RPC. They need
 no network access beyond localhost: `test/e2e/actualyze.e2e.test.ts` wraps
 `fetch` so requests to the built-in Actualyze endpoint reach the local mock.
+
+### Load test
+
+`npm run load-test` packs the plugin and loads that package in a real,
+standalone OpenCode, once in the oldest supported release and once in the
+newest one on npm. CI runs it on every pull request, and a release publishes
+only the package it passed on. It is not part of `npm run check`.
+
+```bash
+npm run load-test                             # pack, then test on both releases
+npm run load-test -- --host newest            # one release: oldest, newest or a version
+npm run load-test -- --tarball ./package.tgz  # test a package you already have
+npm run load-test -- --keep                   # keep the scratch folder and its logs
+```
+
+OpenCode starts normally when a plugin fails to load, and it reports nothing
+when a package has no TUI entry file. The test therefore checks what
+OpenCode shows for each half of the plugin:
+
+- The plugin list shows the package's version, the log names the
+  `dist/server.js` it loaded, and no failure was logged.
+- `/actualyze` opens in the TUI and lists the Actualyze mock's models.
+- A one-shot `opencode run` with one of those models is answered.
+
+It then removes `dist/server.js` from one copy of the package and
+`dist/tui.js` from another. The test fails unless both are reported as not
+loaded.
+
+The test runs on macOS and Linux and needs access to the npm registry but no
+key. It never runs your own `opencode`. It installs a copy in a new
+folder under the system temp directory and starts it with `--standalone` and
+an environment built from scratch, with its own `HOME`, `XDG_*` folders and
+`TMPDIR`. It builds the package from a copy of the repository in that folder,
+so your `dist/` stays as it is. At the end, or when you interrupt it, it
+stops the processes it started and deletes the folder.
+
+A new OpenCode release can break this test on a pull request that did not
+cause the failure. The oldest release is `OLDEST_HOST` in
+`scripts/load-test.mjs`. Change it together with the supported versions in
+the README.
 
 ### Live harness
 
@@ -840,6 +882,7 @@ opencode-actualyze/
 │   └── *.test.ts             # Server, transform, store, TUI, and format tests
 ├── scripts/
 │   ├── check-dist.mjs
+│   ├── load-test.mjs         # Loads the packed plugin in real OpenCode releases
 │   ├── live-harness.mjs      # Scratch-tree server, mock-compat and Actualyze mocks
 │   ├── live-check.mjs        # Checks against the running harness
 │   ├── live-tui.mjs          # TUI scenarios through tuistory
@@ -850,12 +893,13 @@ opencode-actualyze/
 ├── eslint.config.js
 ├── .husky/
 └── .github/workflows/
-    ├── ci.yml                # Pull request, merge group, main → check, workflow lint
+    ├── ci.yml                # Pull request, merge group, main → check, workflow lint, load test
+    ├── load-test.yml         # Called by ci.yml and release.yml → pack, load in OpenCode
     ├── codeql.yml            # Pull request, merge group, main, weekly → CodeQL
     ├── dependency-review.yml # Pull request, merge group → dependency review
     ├── scorecard.yml         # main, weekly → OpenSSF Scorecard
     ├── vuln-scan.yml         # Daily, by hand → dependency audit, signatures, provenance
-    └── release.yml           # Tag → check, compile, npm publish, GitHub Release
+    └── release.yml           # Tag → check, load test, npm publish, GitHub Release
 ```
 
 All naming strings live in `src/constants.ts`. `PLUGIN_ID` must stay
@@ -886,7 +930,9 @@ these workflows, which call the shared workflows in
 name).
 
 - `ci.yml` runs `npm ci`, `npm run check` and `npm audit signatures` on
-  Node 24. It also lints every workflow with actionlint and zizmor.
+  Node 24. It also lints every workflow with actionlint and zizmor, and
+  runs the [load test](#load-test) through this repository's own
+  `load-test.yml`.
 - `codeql.yml` runs CodeQL over the TypeScript sources and the workflows.
 - `dependency-review.yml` fails when a pull request adds a dependency with
   a moderate or worse advisory, or one whose license is not on the shared
@@ -919,9 +965,11 @@ run this audit.
    then merge the branch through a pull request.
 3. A maintainer creates `vX.Y.Z` on the release commit on `main` and pushes
    it.
-4. The tag starts `release.yml`, which runs the check, builds, publishes to
-   npm with provenance through trusted publishing, and creates the GitHub
-   Release.
+4. The tag starts `release.yml`. It runs the check, packs the plugin and runs
+   the [load test](#load-test) on that package. When both pass, it publishes
+   the same file to npm with provenance through trusted publishing and
+   creates the GitHub Release. A tag that does not match the package's
+   version publishes nothing.
 
 Never publish by hand. Tags cannot be moved or deleted, so a release that
 fails because of the code ships as the next version.

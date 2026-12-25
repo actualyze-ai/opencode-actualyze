@@ -24,3 +24,9 @@ jobs:
       # Node 22 cannot parse the `await using` in the OpenCode host that the
       # E2E lane embeds.
       node-versions: '["24"]'
+
+  load-test:
+    name: load-test
+    uses: $/.github/workflows/load-test.yml
+    permissions:
+      contents: read

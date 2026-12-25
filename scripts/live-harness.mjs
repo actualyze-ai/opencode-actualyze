@@ -1329,9 +1329,10 @@ async function serveActualyze(request, response, route) {
 /**
  * One local server for both mocks: a minimal OpenAI-compatible server for
  * the generic probes under `/v1`, and the Actualyze mock under
- * `/openai/v1`. It writes nothing, so its log never holds a key.
+ * `/openai/v1`. It writes nothing, so its log never holds a key. Returns the
+ * server; port 0 picks a free port.
  */
-function mock(port) {
+export function mock(port) {
   const server = http.createServer((request, response) => {
     const send = (code, body) => {
       response.writeHead(code, { "content-type": "application/json" });
@@ -1357,7 +1358,7 @@ function mock(port) {
     }
     send(404, { error: { message: "not found" } });
   });
-  server.listen(port, HOST);
+  return server.listen(port, HOST);
 }
 
 const USAGE =

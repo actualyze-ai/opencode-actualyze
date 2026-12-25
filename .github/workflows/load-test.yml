@@ -1,0 +1,87 @@
+name: Load test
+
+# Packs the plugin and loads that package in real OpenCode releases. ci.yml
+# and release.yml both call this workflow, so a release is built and tested by
+# the same steps every pull request runs. It needs no secrets.
+on:
+  workflow_call:
+    outputs:
+      sha256:
+        description: SHA-256 checksum of package.tgz in the `package` artifact, the file the tests ran on.
+        value: ${{ jobs.package.outputs.sha256 }}
+
+permissions: {}
+
+jobs:
+  package:
+    name: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A release publishes this job's package, so it restores no Actions
+      # cache that another workflow run could have filled.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - run: npm ci
+
+      # `npm pack` compiles first, through the `prepack` script.
+      - name: Pack the plugin
+        id: pack
+        run: |
+          mkdir package
+          npm pack --pack-destination package
+          mv package/*.tgz package/package.tgz
+          echo "sha256=$(sha256sum package/package.tgz | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: package/package.tgz
+          if-no-files-found: error
+
+  # Runs OpenCode releases that no lockfile pins, so it holds no credential
+  # and hands nothing on. The checksum comes from the job above.
+  load:
+    name: load (${{ matrix.host }} OpenCode)
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [oldest, newest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - run: npm ci --ignore-scripts
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: package
+
+      - name: Load the package in OpenCode
+        run: |
+          echo "$SHA256  package/package.tgz" | sha256sum --check
+          node scripts/load-test.mjs --tarball package/package.tgz --host "$HOST"
+        env:
+          HOST: ${{ matrix.host }}
+          SHA256: ${{ needs.package.outputs.sha256 }}

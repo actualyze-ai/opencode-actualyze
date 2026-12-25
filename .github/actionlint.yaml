@@ -1,0 +1,7 @@
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      # actionlint 1.7.12 predates the self-repository syntax ($/...) for
+      # calling a reusable workflow in the same repository at the running
+      # commit: https://github.blog/changelog/2026-07-30-reference-same-repository-actions-with-self-repository-syntax/
+      - 'reusable workflow call "\$/'
