@@ -19,7 +19,10 @@ LM Studio, and KoboldCpp. The Ollama probe also covers llama.cpp and LocalAI.
 The Model Scout browser, `/modelscout`, lists every discovered model and
 where each value came from.
 
-The plugin requires OpenCode 2 and is tested against OpenCode 2.4.6.
+The plugin requires OpenCode 2.0.26 or later and is tested against OpenCode
+2.5.1. Releases before 2.0.23 cannot load it, or load only its server half.
+2.0.23 to 2.0.25 ship an older terminal UI library than the plugin
+supports.
 
 ## Quick Start
 
@@ -1159,7 +1162,7 @@ opencode-actualyze is maintained by Actualyze AI
 | Security reports          | Private vulnerability reporting, as described in [SECURITY.md](./SECURITY.md) |
 | Security fix targets      | Critical 3 days, High 30 days, Medium 60 days, Low 90 days                    |
 | Supported package version | The latest minor release                                                      |
-| Supported hosts           | OpenCode 2, tested against OpenCode 2.4.6                                     |
+| Supported hosts           | OpenCode 2.0.26 or later, tested against OpenCode 2.5.1                       |
 
 CI runs every change against the OpenCode packages pinned in `package.json`,
 which the E2E tests embed as their host.

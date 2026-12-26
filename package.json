@@ -42,6 +42,7 @@
     "compile": "tsup --dts",
     "compile:dev": "tsup",
     "check:dist": "node scripts/check-dist.mjs",
+    "load-test": "node scripts/load-test.mjs",
     "build": "npm run check",
     "prepack": "npm run compile"
   },
