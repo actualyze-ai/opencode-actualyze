@@ -171,9 +171,11 @@ async function pack(scratch, destination) {
   await mkdir(source);
   for (const name of readdirSync(REPO)) {
     const from = path.join(REPO, name);
-    // The temp directory may lie inside the repository.
-    const holdsScratch = scratch.startsWith(realpathSync(from) + path.sep);
-    if (!NOT_COPIED.test(name) && !holdsScratch)
+    // The temp directory may be the repository or lie inside it.
+    const isOrHoldsScratch = `${scratch}${path.sep}`.startsWith(
+      realpathSync(from) + path.sep,
+    );
+    if (!NOT_COPIED.test(name) && !isOrHoldsScratch)
       await cp(from, path.join(source, name), { recursive: true });
   }
   await symlink(
@@ -230,10 +232,12 @@ async function startRegistry(tarball) {
     if (name === undefined || (name === PLUGIN && file !== undefined))
       return send(404, "application/json", "{}");
     if (name !== PLUGIN) {
+      const parts = [
+        ...name.split("/"),
+        ...(file === undefined ? [] : ["-", file]),
+      ];
       const upstream = await fetch(
-        [NPM_REGISTRY, encodeURIComponent(name)]
-          .concat(file === undefined ? [] : ["-", encodeURIComponent(file)])
-          .join("/"),
+        `${NPM_REGISTRY}/${parts.map(encodeURIComponent).join("/")}`,
       );
       return send(
         upstream.status,
