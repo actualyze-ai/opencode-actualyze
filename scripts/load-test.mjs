@@ -89,6 +89,8 @@ async function until(probe, timeout) {
 
 /** Leaders of the process groups this test started and has not seen end. */
 const groups = new Set();
+/** Terminals that are starting and whose process group is not known yet. */
+const launches = new Set();
 /** Set once cleanup starts, so nothing new is started behind it. */
 let stopping = false;
 
@@ -166,10 +168,14 @@ const NOT_COPIED = /^(?:node_modules|dist|coverage|\.git|\.env.*)$/;
  */
 async function pack(scratch, destination) {
   const source = path.join(scratch, "source");
-  await cp(REPO, source, {
-    recursive: true,
-    filter: (from) => !NOT_COPIED.test(path.relative(REPO, from)),
-  });
+  await mkdir(source);
+  for (const name of readdirSync(REPO)) {
+    const from = path.join(REPO, name);
+    // The temp directory may lie inside the repository.
+    const holdsScratch = scratch.startsWith(realpathSync(from) + path.sep);
+    if (!NOT_COPIED.test(name) && !holdsScratch)
+      await cp(from, path.join(source, name), { recursive: true });
+  }
   await symlink(
     path.join(REPO, "node_modules"),
     path.join(source, "node_modules"),
@@ -196,6 +202,10 @@ async function packWithout(tarball, file, directory) {
   return broken;
 }
 
+/** The path of a package's metadata, or of one of its tarballs. */
+const PACKAGE_ROUTE =
+  /^\/((?:@[\w-][\w.-]*\/)?[\w-][\w.-]*)(?:\/-\/([\w-][\w.-]*\.tgz))?$/;
+
 /**
  * A local npm registry that offers `tarball` as the only version of the
  * plugin and answers for every other package with npm's own metadata.
@@ -215,14 +225,19 @@ async function startRegistry(tarball) {
     );
     if (route === `/${PLUGIN}.tgz`)
       return send(200, "application/octet-stream", content);
-    // Never let npm answer for the plugin with a published version.
-    if (route.startsWith(`/${PLUGIN}/`))
+    const [, name, file] = PACKAGE_ROUTE.exec(route) ?? [];
+    // npm never answers for the plugin with a published version.
+    if (name === undefined || (name === PLUGIN && file !== undefined))
       return send(404, "application/json", "{}");
-    if (route !== `/${PLUGIN}`) {
-      const upstream = await fetch(`${NPM_REGISTRY}${request.url}`);
+    if (name !== PLUGIN) {
+      const upstream = await fetch(
+        [NPM_REGISTRY, encodeURIComponent(name)]
+          .concat(file === undefined ? [] : ["-", encodeURIComponent(file)])
+          .join("/"),
+      );
       return send(
         upstream.status,
-        "application/json",
+        file === undefined ? "application/json" : "application/octet-stream",
         Buffer.from(await upstream.arrayBuffer()),
       );
     }
@@ -345,6 +360,7 @@ async function installHost(scratch, version) {
  * and an Actualyze entry on the mock, the shape the README describes.
  */
 async function createHost(binary, root, { registryURL, mockURL }) {
+  assertRunning();
   const folders = await isolatedFolders(root);
   const project = path.join(folders.HOME, "project");
   const config = path.join(folders.XDG_CONFIG_HOME, "opencode");
@@ -393,42 +409,17 @@ async function createHost(binary, root, { registryURL, mockURL }) {
     /** Open the TUI, pass the session to `use` and end it again. */
     async withTui(use) {
       assertRunning();
-      const variables = {
-        ...env,
-        TERM: "xterm-256color",
-        COLORTERM: "truecolor",
-      };
-      // The shell reports its process ID, which leads the terminal's process
-      // group, and becomes OpenCode. `env -i` keeps this process's
-      // environment out of it.
-      const pidFile = path.join(root, "tui.pid");
-      const session = await launchTerminal({
-        command: "/bin/sh",
-        args: [
-          "-c",
-          'echo $$ > "$0"; exec /usr/bin/env -i "$@"',
-          pidFile,
-          ...Object.entries(variables).map(([key, value]) => `${key}=${value}`),
-          binary,
-          "--standalone",
-          project,
-        ],
-        cols: 120,
-        rows: 36,
+      const launch = openTerminal(path.join(root, "tui.pid"), {
+        env: { ...env, TERM: "xterm-256color", COLORTERM: "truecolor" },
+        command: [binary, "--standalone", project],
         cwd: project,
-        waitForData: false,
       });
-      const pid = await until(
-        async () =>
-          existsSync(pidFile) && Number(readFileSync(pidFile, "utf8")),
-        10_000,
+      launches.add(launch);
+      const { session, pid } = await launch.finally(() =>
+        launches.delete(launch),
       );
-      if (!pid) {
-        session.close();
-        throw new Error("the terminal did not start");
-      }
-      groups.add(pid);
       try {
+        assertRunning();
         return await use(session);
       } finally {
         if (!(await endGroup(pid)))
@@ -437,6 +428,40 @@ async function createHost(binary, root, { registryURL, mockURL }) {
       }
     },
   };
+}
+
+/**
+ * Run `command` in a terminal with exactly the environment `env` and record
+ * its process group. A shell writes its process ID, which leads the group, to
+ * `pidFile` and then becomes the command.
+ */
+async function openTerminal(pidFile, { env, command, cwd }) {
+  const session = await launchTerminal({
+    command: "/bin/sh",
+    args: [
+      "-c",
+      'echo $$ > "$0"; exec /usr/bin/env -i "$@"',
+      pidFile,
+      ...Object.entries(env).map(([key, value]) => `${key}=${value}`),
+      ...command,
+    ],
+    cols: 120,
+    rows: 36,
+    cwd,
+    waitForData: false,
+  });
+  let pid;
+  try {
+    pid = await until(
+      async () => existsSync(pidFile) && Number(readFileSync(pidFile, "utf8")),
+      10_000,
+    );
+  } finally {
+    if (pid) groups.add(pid);
+    else session.close();
+  }
+  if (!pid) throw new Error("the terminal did not start");
+  return { session, pid };
 }
 
 // ── What OpenCode shows ─────────────────────────────────────────────────
@@ -457,6 +482,7 @@ function loggedServerVersion(log) {
 async function pluginRows(session, version) {
   let rows = [];
   await until(async () => {
+    assertRunning();
     await session.type("/plugins");
     await session.waitForText(/\/plugins\s+Plugins/, { timeout: 15_000 });
     await session.press("enter");
@@ -492,6 +518,7 @@ async function actualyzeWorks(session) {
   if (!offered) return false;
   await session.press("enter");
   return until(async () => {
+    assertRunning();
     const text = await session.text();
     return text.includes("Catalog accessible") && text.includes(MODEL_NAME);
   }, LOAD_TIMEOUT_MS);
@@ -605,11 +632,17 @@ function parseArgs(argv) {
 
 /** What the cleanup still has to do, run once whichever way the test ends. */
 let cleanup = async () => {};
+/** The test itself, which stops at its next step once `stopping` is set. */
+let test = Promise.resolve();
 let cleaned;
 function finish() {
   stopping = true;
   cleaned ??= (async () => {
+    await Promise.allSettled(launches);
     await Promise.all([...groups].map(endGroup));
+    // Let a step that writes to the folder finish before it is deleted. One
+    // that only waits for the ended terminal writes nothing.
+    await Promise.race([test.catch(() => {}), sleep(5_000)]);
     await cleanup();
   })();
   return cleaned;
@@ -629,37 +662,42 @@ async function main() {
     if (options.keep) console.log(`kept ${scratch}`);
     else await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
   };
+  test = testPackage(options, scratch, mockServer);
   try {
-    await listening(mockServer);
-    const built = path.join(scratch, "package");
-    await mkdir(built);
-    let tarball = path.join(built, "package.tgz");
-    if (options.tarball) await cp(options.tarball, tarball);
-    else tarball = await pack(scratch, built);
-    const broken = {
-      server: await packWithout(
-        tarball,
-        "dist/server.js",
-        path.join(scratch, "no-server"),
-      ),
-      tui: await packWithout(
-        tarball,
-        "dist/tui.js",
-        path.join(scratch, "no-tui"),
-      ),
-    };
-    for (const name of options.hosts)
-      await testHost(await resolveHostVersion(name), {
-        scratch,
-        tarball,
-        broken,
-        mockURL: urlOf(mockServer),
-      });
+    await test;
   } finally {
     await finish();
   }
   console.log(failures === 0 ? "load test passed" : `${failures} failed`);
   process.exitCode = failures === 0 ? 0 : 1;
+}
+
+async function testPackage(options, scratch, mockServer) {
+  await listening(mockServer);
+  const built = path.join(scratch, "package");
+  await mkdir(built);
+  let tarball = path.join(built, "package.tgz");
+  if (options.tarball) await cp(options.tarball, tarball);
+  else tarball = await pack(scratch, built);
+  const broken = {
+    server: await packWithout(
+      tarball,
+      "dist/server.js",
+      path.join(scratch, "no-server"),
+    ),
+    tui: await packWithout(
+      tarball,
+      "dist/tui.js",
+      path.join(scratch, "no-tui"),
+    ),
+  };
+  for (const name of options.hosts)
+    await testHost(await resolveHostVersion(name), {
+      scratch,
+      tarball,
+      broken,
+      mockURL: urlOf(mockServer),
+    });
 }
 
 // The last resort for a way out that skips `finish`.
