@@ -92,6 +92,7 @@ export const REPO = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "..",
 );
+export const PLUGIN_ID = "opencode-actualyze";
 export const ACTUALYZE_PROVIDER = "actualyze";
 export const PROJECT = path.join(HARNESS, "project");
 export const STATE_FILE = path.join(HARNESS, "state.json");
@@ -762,7 +763,7 @@ function alive(pid) {
 }
 
 /** Fetch a JSON API path on the harness server with Basic auth. */
-export async function api(state, method, apiPath, body) {
+export async function api(state, method, apiPath, body, timeout = 30_000) {
   const url = new URL(apiPath, state.url);
   if (!url.searchParams.has("location[directory]"))
     url.searchParams.set("location[directory]", state.project);
@@ -773,7 +774,7 @@ export async function api(state, method, apiPath, body) {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(timeout),
   });
   const text = await response.text();
   let json;
@@ -992,6 +993,22 @@ export async function startHarness({
   return false;
 }
 
+async function waitForPlugin(state, timeout = 30_000) {
+  const deadline = Date.now() + timeout;
+  for (let left = timeout; left > 0; left = deadline - Date.now()) {
+    const { json } = await api(
+      state,
+      "GET",
+      "/api/plugin",
+      undefined,
+      left,
+    ).catch(() => ({ json: undefined }));
+    const plugins = Array.isArray(json?.data) ? json.data : [];
+    if (plugins.some((plugin) => plugin?.id === PLUGIN_ID)) return;
+    await sleep(250);
+  }
+}
+
 /**
  * Connect a synthetic mock key to the `actualyze` integration through the
  * server API. Refuses any key that is not `aai_pat_mock_<scenario>`.
@@ -1000,10 +1017,9 @@ export async function startHarness({
 export async function connectMockKey(state, key, label = "Harness mock") {
   if (mockScenarioForKey(key) === undefined)
     throw new Error(`refusing a key that is not ${MOCK_KEY_PREFIX}<scenario>`);
-  // `integration.list` waits for plugin activation; `connect.key` does not,
-  // and answers 404 until the plugin has registered the integration.
-  const listed = await api(state, "GET", "/api/integration");
-  if (listed.status !== 200) return listed.status;
+  // OpenCode 2.2.7 and later answer before their plugins have loaded, and
+  // `connect.key` answers 404 until the plugin has registered the integration.
+  await waitForPlugin(state);
   const { status } = await api(
     state,
     "POST",

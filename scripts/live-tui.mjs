@@ -73,6 +73,7 @@ import {
   ACTUALYZE_MOCK_SCENARIOS,
   CLI_CONFIG,
   LOGS,
+  PLUGIN_ID,
   PROJECT,
   RUN_MODEL,
   RUN_PROVIDER,
@@ -91,7 +92,6 @@ import {
   writePrivateFile,
 } from "./live-harness.mjs";
 
-const PLUGIN_ID = "opencode-actualyze";
 const SIZES = {
   "120x36": { cols: 120, rows: 36 },
   "80x24": { cols: 80, rows: 24 },
@@ -176,6 +176,10 @@ const FULL_LIST = {
   },
 };
 
+// The action in the footer of OpenCode's model picker. Its title is no
+// marker, because newer releases show the search in its place.
+const PICKER = /(?:connect (?:an )?integration|view all integrations) ctrl\+a/i;
+
 /**
  * What is wrong with OpenCode's model picker on screen, or "" when its
  * search reads `query` and the first result below it is `model`, drawn on
@@ -185,11 +189,15 @@ function pickerProblem(session, query, model) {
   const data = session.getTerminalData();
   const lines = data.lines.slice(0, data.rows);
   const text = (line) => line.spans.map((span) => span.text).join("");
-  const title = lines.findIndex((line) => text(line).includes("Select model"));
-  if (title < 0) return "the picker is not open";
-  const search = lines.findIndex(
-    (line, index) => index > title && text(line).trim() !== "",
-  );
+  if (!lines.some((line) => PICKER.test(text(line))))
+    return "the picker is not open";
+  const title = lines.findIndex((line) => /\besc\s*$/.test(text(line)));
+  if (title < 0) return "the picker has no title row";
+  const search = text(lines[title]).includes("Select model")
+    ? lines.findIndex(
+        (line, index) => index > title && text(line).trim() !== "",
+      )
+    : title;
   if (!text(lines[search]).includes(query))
     return `the search reads ${JSON.stringify(text(lines[search]).trim())}`;
   const first = lines.findIndex(
@@ -352,12 +360,13 @@ const SCENARIOS = [
       { screenshot: "list" },
       { press: "enter" },
       { waitGone: "Search name, ID, family, provider" },
-      // No integration has a connection, so the picker has no provider
-      // categories and the search is the model's name alone.
+      // With no connection, the picker has no provider categories before
+      // OpenCode 2.4.1 and the search is the model's name alone. From 2.4.1
+      // the provider's name comes before it.
       pickerHighlights("Mock Llama 3.1 8B", "Mock Llama 3.1 8B"),
       { screenshot: "picker-enter" },
       { press: "enter" },
-      { waitGone: "Select model" },
+      { waitGone: PICKER },
       {
         wait: /Build · Mock Llama 3\.1 8B/,
         label: "the prompt uses the selected model",
@@ -388,7 +397,7 @@ const SCENARIOS = [
       pickerHighlights("Mock Qwen2.5 Coder 7B", "Mock Qwen2.5 Coder 7B"),
       { screenshot: "picker-m" },
       { press: "enter" },
-      { waitGone: "Select model" },
+      { waitGone: PICKER },
       {
         wait: /Build · Mock Qwen2\.5 Coder 7B/,
         label: "the prompt uses the model selected through m",
@@ -468,7 +477,7 @@ const SCENARIOS = [
       pickerHighlights("Actualyze GPT OSS 120B", "GPT OSS 120B"),
       { screenshot: "picker" },
       { press: "enter" },
-      { waitGone: "Select model" },
+      { waitGone: PICKER },
       {
         wait: /Build · GPT OSS 120B Actualyze/,
         label: "the prompt uses the selected model",
@@ -896,14 +905,14 @@ function launcherRun({ run, description, key, credentialSource }) {
       { press: "esc" },
       { waitGone: "ACTUALYZE" },
       { command: "/models" },
-      { wait: "Select model" },
+      { wait: PICKER },
       {
         wait: "Claude Haiku",
         label: "OpenCode's own picker lists the run's models",
       },
       { screenshot: "models" },
       { press: "esc" },
-      { waitGone: "Select model" },
+      { waitGone: PICKER },
     ],
     catalog: (payload, ctx) => {
       const record = payload.providers.find(
