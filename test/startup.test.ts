@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { mergeHeaders } from "@opencode/core/aisdk-native";
 import { normalize } from "@opencode/core/config/normalize";
-import { decision } from "@opencode/core/managed-policy";
+import { decision, integrationResource } from "@opencode/core/managed-policy";
 import { match as matchWildcard } from "@opencode/core/util/wildcard";
 import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -2070,6 +2070,26 @@ describe("startup from the configuration files", () => {
       });
 
       it.each([
+        ["Corp #1", false],
+        ["Corp #1#account", false],
+        ["Corp #*", false],
+        ["Corp #2", true],
+        ["another#account", true],
+      ])(
+        "under an integration.use deny of %j, confirms the provider Corp #1: %s",
+        async (resource, confirmed) => {
+          arrange(
+            { project: { policies: [deny(resource, "integration.use")] } },
+            ["Corp #1"],
+          );
+          const { targets } = await start();
+          expect(targets.map((target) => target.providerID)).toEqual(
+            confirmed ? ["Corp #1"] : [],
+          );
+        },
+      );
+
+      it.each([
         ["with the other slash", "corp\\us", "corp/us", "linux"],
         ["in another case on Windows", "actualyze", "Actualyze", "win32"],
       ] as const)(
@@ -2155,6 +2175,7 @@ describe("startup from the configuration files", () => {
           "plugin:corp",
           "corp#eu",
           "corp\\us",
+          "Corp #1",
         ];
         const patterns = fc.constantFrom(
           ...ids,
@@ -2175,6 +2196,12 @@ describe("startup from the configuration files", () => {
           "corp?eu",
           "corp/us",
           "corp\\*",
+          "Corp #*",
+          "Corp #1#account",
+          "Corp #1 *",
+          "Corp #2",
+          "actualyze#account",
+          "*#account",
           "another",
         );
         const statement = fc.record({
@@ -2230,13 +2257,16 @@ describe("startup from the configuration files", () => {
                 (entry) => entry.providerID === id && entry.confirmed,
               );
               if (accepted) confirmed += 1;
-              const actions = ["provider.use", "integration.use"] as const;
-              if (
-                actions.every(
-                  (action) => decision(policies, action, id) === "allow",
-                )
-              )
-                continue;
+              const decisions = [
+                decision(policies, "provider.use", id),
+                decision(policies, "integration.use", id),
+                decision(
+                  policies,
+                  "integration.use",
+                  integrationResource(id, "account"),
+                ),
+              ];
+              if (!decisions.includes("deny")) continue;
               denied += 1;
               expect(accepted, id).toBe(false);
             }

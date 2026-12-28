@@ -842,13 +842,14 @@ function matchesPattern(
  * connection, `<id>` or `<id>#<account>`. Startup cannot see the account.
  */
 function mayMatchConnection(resource: string, id: string): boolean {
+  if (matchesPattern(id, resource, true)) return true;
   const pattern = resource.toLowerCase().replaceAll("\\", "/");
   const name = id.toLowerCase().replaceAll("\\", "/");
-  const end = pattern.search(/[*?#]/);
-  if (end === -1) return pattern === name;
-  const literal = pattern.slice(0, end).trimEnd();
-  if (name.startsWith(literal) && pattern[end] !== "#") return true;
-  return literal === name || name.startsWith(`${literal}#`);
+  if (pattern.startsWith(`${name}#`)) return true;
+  const wildcard = pattern.search(/[*?]/);
+  return (
+    wildcard !== -1 && name.startsWith(pattern.slice(0, wildcard).trimEnd())
+  );
 }
 
 /**
