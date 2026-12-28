@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   cellText,
@@ -74,8 +74,8 @@ const text = fc.oneof(
 const BREAKING = /[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]/u;
 
 describe("text cell widths", () => {
-  it("should leave no controls, line breaks or bidi controls after sanitizing", () => {
-    fc.assert(
+  it("should leave no controls, line breaks or bidi controls after sanitizing", async () => {
+    await fc.assert(
       fc.property(text, (value) => {
         expect(sanitizeInline(value)).not.toMatch(BREAKING);
       }),
@@ -83,8 +83,8 @@ describe("text cell widths", () => {
     );
   });
 
-  it("should keep a cell's text apart from a space on either side", () => {
-    fc.assert(
+  it("should keep a cell's text apart from a space on either side", async () => {
+    await fc.assert(
       fc.property(text, (value) => {
         const cell = cellText(value);
         expect(sanitizeInline(value)).toContain(cell);
@@ -95,8 +95,8 @@ describe("text cell widths", () => {
     );
   });
 
-  it("should slice a prefix that fits the columns", () => {
-    fc.assert(
+  it("should slice a prefix that fits the columns", async () => {
+    await fc.assert(
       fc.property(text, fc.nat({ max: 40 }), (value, columns) => {
         const slice = sliceColumns(value, columns);
         expect(value.startsWith(slice)).toBe(true);
@@ -106,8 +106,8 @@ describe("text cell widths", () => {
     );
   });
 
-  it("should fit text within the whole columns and keep text that already fits", () => {
-    fc.assert(
+  it("should fit text within the whole columns and keep text that already fits", async () => {
+    await fc.assert(
       fc.property(
         text,
         fc.double({ min: -5, max: 40, noNaN: true }),
@@ -123,8 +123,8 @@ describe("text cell widths", () => {
     );
   });
 
-  it("should pad a cell to exactly the whole columns on either side", () => {
-    fc.assert(
+  it("should pad a cell to exactly the whole columns on either side", async () => {
+    await fc.assert(
       fc.property(
         text,
         fc.double({ min: 1, max: 40, noNaN: true }),

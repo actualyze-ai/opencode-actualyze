@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { parse, type ParseError } from "jsonc-parser";
 import { describe, expect, it } from "vitest";
 import { parseJsonc } from "../src/startup";
@@ -102,12 +102,10 @@ function serialize(
 const documents = jsonValues.chain((value) =>
   fc
     .record({
-      trivia: fc.infiniteStream(trivia),
-      commas: fc.infiniteStream(fc.boolean()),
+      pieces: fc.iterator(trivia, { minLength: Number.POSITIVE_INFINITY }),
+      flags: fc.iterator(fc.boolean(), { minLength: Number.POSITIVE_INFINITY }),
     })
-    .map(({ trivia: stream, commas }) => {
-      const pieces = stream[Symbol.iterator]();
-      const flags = commas[Symbol.iterator]();
+    .map(({ pieces, flags }) => {
       const pick = {
         trivia: () => pieces.next().value as string,
         comma: () => flags.next().value as boolean,
@@ -352,8 +350,8 @@ const anyText = fc.oneof(
 // ── Properties ──────────────────────────────────────────────────────────
 
 describe("parseJsonc against jsonc-parser", () => {
-  it("should preserve values in JSON with comments and trailing commas", () => {
-    fc.assert(
+  it("should preserve values in JSON with comments and trailing commas", async () => {
+    await fc.assert(
       fc.property(documents, ({ value, text }) => {
         // JSON.stringify writes -0 as 0, so compare with the round trip.
         expect(parseJsonc(text)).toStrictEqual({
@@ -366,8 +364,8 @@ describe("parseJsonc against jsonc-parser", () => {
     );
   });
 
-  it("should accept escapes, duplicate keys and number literals with the reference value", () => {
-    fc.assert(
+  it("should accept escapes, duplicate keys and number literals with the reference value", async () => {
+    await fc.assert(
       fc.property(literalDocuments, (text) => {
         expect(parseJsonc(text).ok).toBe(true);
         agreesWithReference(text);
@@ -399,23 +397,27 @@ describe("parseJsonc against jsonc-parser", () => {
     expect(parseJsonc(text)).toStrictEqual({ ok: false, definite: false });
   });
 
-  it("should agree with jsonc-parser on mutated documents", () => {
-    fc.assert(fc.property(mutatedDocuments, agreesWithReference), {
+  it("should agree with jsonc-parser on mutated documents", async () => {
+    await fc.assert(fc.property(mutatedDocuments, agreesWithReference), {
       numRuns: 600,
     });
   });
 
-  it("should agree with jsonc-parser on nesting around its depth limit", () => {
-    fc.assert(fc.property(deepDocuments, agreesWithReference), {
+  it("should agree with jsonc-parser on nesting around its depth limit", async () => {
+    await fc.assert(fc.property(deepDocuments, agreesWithReference), {
       numRuns: 60,
     });
   });
 
-  it("should agree with jsonc-parser on strings of JSON tokens", () => {
-    fc.assert(fc.property(tokenSoup, agreesWithReference), { numRuns: 600 });
+  it("should agree with jsonc-parser on strings of JSON tokens", async () => {
+    await fc.assert(fc.property(tokenSoup, agreesWithReference), {
+      numRuns: 600,
+    });
   });
 
-  it("should agree with jsonc-parser on arbitrary strings", () => {
-    fc.assert(fc.property(anyText, agreesWithReference), { numRuns: 400 });
+  it("should agree with jsonc-parser on arbitrary strings", async () => {
+    await fc.assert(fc.property(anyText, agreesWithReference), {
+      numRuns: 400,
+    });
   });
 });
