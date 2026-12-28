@@ -40,6 +40,7 @@ import {
   ACTUALYZE_PROVIDER,
   MOCK_DECLARED_MODELS,
   MOCK_MODELS,
+  PLUGIN_ID,
   PROJECT,
   api,
   envArgv,
@@ -49,7 +50,6 @@ import {
   readState,
 } from "./live-harness.mjs";
 
-const PLUGIN_ID = "opencode-actualyze";
 const ACTUALYZE = ACTUALYZE_PROVIDER;
 const MOCK = "mock-compat";
 const HOST_DEFAULT_CONTEXT = 200_000;
