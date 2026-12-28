@@ -18,7 +18,7 @@ jobs:
       contents: read
     with:
       # Development-only OpenTUI native packages that bundle FFmpeg (MIT AND
-      # LGPL-2.1-or-later at 0.9.13). The plugin does not ship them.
+      # LGPL-2.1-or-later at 0.9.18). The plugin does not ship them.
       # lightningcss packages are MPL-2.0 test tooling from vite, never shipped.
       # The action matches by name and ignores versions, so recheck the
       # licenses whenever any @opentui/core or lightningcss version in the
