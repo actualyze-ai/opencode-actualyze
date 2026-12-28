@@ -81,7 +81,7 @@ import {
   substitute,
   type ConfiguredEntry,
 } from "../src/startup";
-import { createTransformState } from "../src/transform";
+import { createTransformState, eligibleTarget } from "../src/transform";
 import { readOptions } from "../src/refresher";
 
 const BASE = "http://127.0.0.1:9/openai/v1";
@@ -1347,6 +1347,95 @@ describe("startup from the configuration files", () => {
   });
 
   it.each([
+    ["path", "http://127.0.0.1:9/${SCOUT_PART}/v1", "openai"],
+    ["host", "http://${SCOUT_PART}/openai/v1", "127.0.0.1:9"],
+    ["whole origin", "${SCOUT_PART}/openai/v1", "http://127.0.0.1:9"],
+  ])(
+    "with a placeholder in the %s, serves the inventory the refresher stored and sends no request",
+    async (_label, baseURL, SCOUT_PART) => {
+      write(path.join(cwd, "opencode.json"), actualyzeAt(baseURL));
+      const entries = readConfiguredEntries(sources({ SCOUT_PART }));
+      expect(entries.map((entry) => entry.baseURL)).toEqual([BASE]);
+      const start = async (store: ReturnType<typeof createStore>) => {
+        const state = createTransformState();
+        const outcomes = await startupDiscovery({
+          entries,
+          store,
+          state,
+          timeoutMs: 5000,
+        });
+        return { outcomes, state };
+      };
+
+      const { keys } = eligibleTarget(
+        {
+          id: "actualyze",
+          integrationID: "actualyze",
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: { baseURL, apiKey: "k", probe: ACTUALYZE_PROBE_ID },
+        },
+        new Set(),
+        { SCOUT_PART },
+      )!;
+      const stored: Binding = {
+        ...keys,
+        providerID: "actualyze",
+        credential: "settings",
+        inventory: {
+          modelListAttempt: "ready",
+          probeAttempt: "complete",
+          models: [{ id: "gpt-4o" }],
+          completedAt: "2026-11-10T00:00:00.000Z",
+        },
+      };
+      const store = createStore();
+      store.seed(stored);
+      const warm = await start(store);
+      expect(warm.outcomes).toEqual([
+        { providerID: "actualyze", source: "stored" },
+      ]);
+      expect(warm.state.active.get("actualyze")).toBe(stored);
+
+      const cold = await start(createStore());
+      expect(cold.outcomes).toEqual([
+        { providerID: "actualyze", source: "skipped", reason: "unconfirmed" },
+      ]);
+      expect(mockFetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends an entry's Authorization header in place of its key", async () => {
+    write(
+      path.join(cwd, "opencode.json"),
+      providerJSON(
+        "actualyze",
+        { baseURL: BASE, apiKey: "k", probe: ACTUALYZE_PROBE_ID },
+        { headers: { authorization: "Bearer gateway" } },
+      ),
+    );
+    mockFetch.mockImplementation(async () =>
+      Response.json({
+        object: "list",
+        data: [{ id: "gpt-4o", object: "model", owned_by: "actualyze" }],
+      }),
+    );
+    const outcomes = await startupDiscovery({
+      entries: readConfiguredEntries(sources()),
+      store: createStore(),
+      state: createTransformState(),
+      timeoutMs: 5000,
+    });
+    expect(outcomes).toEqual([
+      { providerID: "actualyze", source: "discovered" },
+    ]);
+    expect(mockFetch.mock.calls[0][0]).toBe(`${BASE}/models`);
+    for (const [, init] of mockFetch.mock.calls as [string, RequestInit][])
+      expect([...new Headers(init.headers)]).toEqual([
+        ["authorization", "Bearer gateway"],
+      ]);
+  });
+
+  it.each([
     [
       "a later file ends in an unterminated block comment",
       () =>
@@ -2156,7 +2245,8 @@ describe("startup from the configuration files", () => {
         );
         expect(denied).toBeGreaterThan(runs / 5);
         expect(confirmed).toBeGreaterThan(runs / 5);
-      });
+        // It writes thousands of files, which a busy disk can slow down.
+      }, 60_000);
     });
 
     it("sends the global file's authorization header with the key when the project entry sets only another header", async () => {

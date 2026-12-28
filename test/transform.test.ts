@@ -113,6 +113,113 @@ describe("eligibleTarget", () => {
         ?.integrationID,
     ).toBe("acme");
   });
+
+  describe("with a ${NAME} placeholder in settings.baseURL", () => {
+    const at = (baseURL: string, region?: unknown) =>
+      provider("my-server", {
+        settings: {
+          baseURL,
+          apiKey: "k",
+          ...(region === undefined ? {} : { region }),
+        },
+      });
+
+    it.each([
+      [
+        "two placeholders, one of them the host",
+        "http://${HOST}:8000/${TENANT}/v1",
+        { HOST: "gpu.example", TENANT: "team-a" },
+        "http://gpu.example:8000/team-a/v1",
+      ],
+      [
+        "a variable that is set but empty",
+        "http://gpu.example/${PREFIX}v1",
+        { PREFIX: "" },
+        "http://gpu.example/v1",
+      ],
+      [
+        "an unset variable next to a set one",
+        "http://${HOST}/${TENANT}/v1",
+        { HOST: "gpu.example" },
+        "http://gpu.example/${TENANT}/v1",
+      ],
+    ])("expands %s", (_label, baseURL, env, expected) => {
+      expect(eligibleTarget(at(baseURL), recorded, env)?.baseURL).toBe(
+        expected,
+      );
+    });
+
+    it.each([
+      ["expands", "absent", undefined, "us-east-1", "us-east-1"],
+      ["expands", "the same region", "us-east-1", "us-east-1", "us-east-1"],
+      ["expands", "no string", 1, "us-east-1", "us-east-1"],
+      ["keeps", "another region", "eu-west-1", "us-east-1", "${AWS_REGION}"],
+      ["keeps", "set alone", "eu-west-1", undefined, "${AWS_REGION}"],
+    ])(
+      "%s ${AWS_REGION} when settings.region is %s",
+      (_verb, _label, region, AWS_REGION, expected) => {
+        expect(
+          eligibleTarget(
+            at("https://${AWS_REGION}.example/v1", region),
+            recorded,
+            { AWS_REGION },
+          )?.baseURL,
+        ).toBe(`https://${expected}.example/v1`);
+      },
+    );
+
+    it("keeps it, in the address and the store keys, for a provider bound to another integration", () => {
+      const baseURL = "http://${HOST}/v1";
+      const bound = (integrationID: string, HOST?: string) =>
+        eligibleTarget({ ...at(baseURL), integrationID }, recorded, { HOST });
+      expect(bound("console", "a.example")?.baseURL).toBe(baseURL);
+      expect(bound("console", "a.example")?.keys).toEqual(
+        bound("console")?.keys,
+      );
+      expect(bound("my-server", "a.example")?.baseURL).toBe(
+        "http://a.example/v1",
+      );
+    });
+
+    it("keeps it, in the address and the store keys, for an alias with an inherited probe", () => {
+      const baseURL = "http://${HOST}/v1";
+      const alias = (HOST?: string) =>
+        eligibleTarget(
+          provider("my-server", {
+            canonical: "console-provider",
+            settings: { baseURL, apiKey: "k", probe: "auto" },
+          }),
+          recorded,
+          { HOST },
+        );
+      expect(alias("a.example")?.baseURL).toBe(baseURL);
+      expect(alias("a.example")?.keys).toEqual(alias()?.keys);
+    });
+
+    it("uses settings.region for no other variable", () => {
+      expect(
+        eligibleTarget(
+          at("https://${REGION}.example/v1", "eu-west-1"),
+          recorded,
+          {
+            REGION: "us-east-1",
+          },
+        )?.baseURL,
+      ).toBe("https://us-east-1.example/v1");
+    });
+
+    it("has the store keys of the same provider with the address written out", () => {
+      const placeholder = at("http://${HOST}/v1/");
+      const keysFor = (HOST: string) =>
+        eligibleTarget(placeholder, recorded, { HOST })?.keys;
+      expect(keysFor("a.example")).toEqual(
+        eligibleTarget(at("http://a.example/v1"), recorded, {})?.keys,
+      );
+      expect(keysFor("a.example")?.endpointKey).not.toBe(
+        keysFor("b.example")?.endpointKey,
+      );
+    });
+  });
 });
 
 // ── Fake host editors ────────────────────────────────────────────────────

@@ -468,7 +468,9 @@ The request is skipped for the providers named in these cases:
 - One of their entries has a setting that changes what OpenCode sends or
   where. That is an `identity` (from OpenCode 2.5.1 on, its token replaces
   the key), a header with `{identity:<id>}` in it, `settings.headers` or a
-  `${NAME}` placeholder in `baseURL`.
+  `${NAME}` placeholder in `baseURL`. For a provider with an `identity`, the
+  key is still sent once loading finishes (see
+  [Provider settings](#provider-settings)).
 - The first variable of the provider's `env` list that is set holds another
   key. OpenCode uses that one first. Without an `env` list, `actualyze`
   reads `ACTUALYZE_API_KEY`.
@@ -557,13 +559,18 @@ The other built-ins are `-opencode.provider.lmstudio` and
 
 #### Provider settings
 
-| Field              | Description                                                                                                                                                                                                        |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `package`          | `@opencode/ai/providers/openai-compatible`. The plugin also accepts `aisdk:@ai-sdk/openai-compatible` and `@ai-sdk/openai-compatible`. The package matters for auto-eligibility and for reasoning-effort variants. |
-| `settings.baseURL` | The OpenAI-compatible API root OpenCode sends chat requests to, usually ending in `/v1`. Required. Discovery finds the model list with or without the trailing `/v1`.                                              |
-| `settings.apiKey`  | Sent as `Authorization: Bearer <key>` on discovery requests when the provider has no connected key. A key connected in OpenCode (stored or from the environment) takes precedence, as it does for chat.            |
-| `settings.probe`   | `auto` or a probe ID from the table below.                                                                                                                                                                         |
-| `headers`          | Sent with every discovery and probe request. An `Authorization` header here replaces the one built from the API key.                                                                                               |
+| Field              | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `package`          | `@opencode/ai/providers/openai-compatible`. The plugin also accepts `aisdk:@ai-sdk/openai-compatible` and `@ai-sdk/openai-compatible`. The package matters for auto-eligibility and for reasoning-effort variants.                                                                                                                                                                                                                                                                                                                                   |
+| `settings.baseURL` | The OpenAI-compatible API root OpenCode sends chat requests to, usually ending in `/v1`. Required. Discovery finds the model list with or without the trailing `/v1`. A `${NAME}` placeholder is replaced from OpenCode's environment, as it is for chat. Nothing is sent to an address that keeps a placeholder. That happens while the variable is unset, for `${AWS_REGION}` when `settings.region` names another region, and for a provider that has a `canonical` or belongs to another integration, such as one the OpenCode Console supplies. |
+| `settings.apiKey`  | Sent as `Authorization: Bearer <key>` on discovery requests when the provider has no connected key. A key connected in OpenCode (stored or from the environment) takes precedence, as it does for chat.                                                                                                                                                                                                                                                                                                                                              |
+| `settings.probe`   | `auto` or a probe ID from the table below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `headers`          | Sent with every discovery and probe request. An `Authorization` header here replaces the one built from the API key.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+
+When a provider has a key and also an `identity` or a sign-in through the
+browser, OpenCode chats with the token of the identity or sign-in. The
+plugin does not use such tokens and asks for the model list with the key.
+The key goes only to the provider's `baseURL`.
 
 | `settings.probe` | Effect                                                                                                                                 |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |

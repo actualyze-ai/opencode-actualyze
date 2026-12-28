@@ -170,6 +170,36 @@ describe("discoverProvider model list", () => {
     );
     expect(JSON.stringify(result)).not.toMatch(/secret-key|pw|private|token/);
   });
+
+  it.each([
+    ["host", "http://${SCOUT_UNSET}/v1"],
+    ["path", "http://gpu.local:8000/${SCOUT_UNSET}/v1"],
+  ])(
+    "sends nothing to an address that keeps a placeholder in its %s",
+    async (_label, baseURL) => {
+      mockFetch.mockResolvedValue(listResponse([vllmEntry("m")]));
+      expect(
+        await discoverProvider({ ...target, baseURL, probe: "auto" }),
+      ).toEqual({
+        ok: false,
+        failure: "unreachable",
+        modelListAttempt: "unreachable",
+      });
+      expect(mockFetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("requests an address whose dollar signs and braces form no placeholder", async () => {
+    mockFetch.mockResolvedValue(listResponse([vllmEntry("m")]));
+    const result = await discoverProvider({
+      ...target,
+      baseURL: "http://gpu.local:8000/$team/{a}/${}/v1",
+    });
+    expect(result.ok).toBe(true);
+    expect(mockFetch.mock.calls[0][0]).toBe(
+      "http://gpu.local:8000/$team/{a}/${}/v1/models",
+    );
+  });
 });
 
 describe("discoverProvider failure classification", () => {

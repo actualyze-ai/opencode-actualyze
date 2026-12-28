@@ -168,6 +168,8 @@ async function createHost(
   name: string,
   providers: Record<string, unknown>,
   plugins: readonly Plugin.Plugin[] = [plugin],
+  /** Runs before the first request to the location, which starts scout. */
+  prepare?: (host: OpenCode.Interface) => Promise<void>,
 ): Promise<{ host: OpenCode.Interface; location: { directory: string } }> {
   const directory = path.join(root, name);
   await mkdir(directory, { recursive: true });
@@ -180,6 +182,7 @@ async function createHost(
   });
   const location = { directory };
   try {
+    await prepare?.(host);
     await activated(host, location);
   } catch (error) {
     await host.close().catch(() => {});
@@ -268,7 +271,14 @@ describe("failure kinds and credential sources from a real server", () => {
   const withKey = { settings: { apiKey: "listed-key" } };
 
   beforeAll(async () => {
+    process.env.SCOUT_E2E_ORIGIN = mockURL;
     ({ host, location } = await createHost("kinds", {
+      placeholder: compat("${SCOUT_E2E_ORIGIN}/ok/v1", {
+        settings: { apiKey: "placeholder-key" },
+      }),
+      "placeholder-unset": compat(`${mockURL}/\${SCOUT_E2E_UNSET}/v1`, {
+        settings: { apiKey: "placeholder-unset-key" },
+      }),
       s401: compat(`${mockURL}/status/401/v1`, withKey),
       s402: compat(`${mockURL}/status/402/v1`, withKey),
       s403: compat(`${mockURL}/status/403/v1`, withKey),
@@ -292,6 +302,7 @@ describe("failure kinds and credential sources from a real server", () => {
 
   afterAll(async () => {
     await host?.close();
+    delete process.env.SCOUT_E2E_ORIGIN;
   });
 
   it.each([
@@ -369,6 +380,30 @@ describe("failure kinds and credential sources from a real server", () => {
     const record = await recordWhen(host!, location, id, current);
     expect(record).toMatchObject({ credentialSource: source, failure: null });
     expect(record?.models.map((model) => model.id)).toContain("mock-llama");
+  });
+
+  it("discovers at the address a ${NAME} placeholder expands to", async () => {
+    const record = await recordWhen(host!, location, "placeholder", current);
+    expect(record).toMatchObject({
+      endpointOrigin: { value: mockURL },
+      failure: null,
+    });
+    expect(record?.models.map((model) => model.id)).toEqual(["mock-llama"]);
+    expect(authorizations).toContain("Bearer placeholder-key");
+  });
+
+  it("sends no request while a placeholder's variable is unset", async () => {
+    const record = await recordWhen(
+      host!,
+      location,
+      "placeholder-unset",
+      (entry) => Boolean(entry.failure),
+    );
+    expect(record?.failure).toEqual({
+      kind: "unreachable",
+      at: expect.any(String),
+    });
+    expect(authorizations).not.toContain("Bearer placeholder-unset-key");
   });
 
   it("reports an x-actualyze-api-key header as the source next to a different connected key", async () => {
@@ -463,6 +498,59 @@ describe("an actualyze provider that an earlier plugin defined", () => {
     expect(payload?.providers.some((entry) => entry.id === "actualyze")).toBe(
       false,
     );
+  });
+});
+
+describe("an OAuth sign-in stored before the first discovery", () => {
+  const ID = "signed-in";
+  let host: OpenCode.Interface | undefined;
+  let location: { directory: string };
+  let requestsBefore: number;
+
+  beforeAll(async () => {
+    ({ host, location } = await createHost(
+      ID,
+      {
+        [ID]: {
+          package: "aisdk:@ai-sdk/openai-compatible",
+          settings: { baseURL: `${mockURL}/ok/v1`, apiKey: "signed-in-key" },
+        },
+      },
+      [plugin],
+      async (created) => {
+        await created.credential.create({
+          integrationID: ID,
+          value: {
+            type: "oauth",
+            methodID: "browser",
+            refresh: "refresh-token",
+            access: "access-token",
+            expires: Date.now() + 3_600_000,
+          },
+          activate: true,
+        });
+        requestsBefore = authorizations.length;
+      },
+    ));
+  });
+
+  afterAll(async () => {
+    await host?.close();
+  });
+
+  it("leaves the model list request with settings.apiKey", async () => {
+    const record = await recordWhen(host!, location, ID, current);
+    expect(record).toMatchObject({ credentialSource: "settings" });
+    expect(record?.models.map((model) => model.id)).toEqual(["mock-llama"]);
+    const { data } = await host!.integration.get({
+      integrationID: ID,
+      location,
+    });
+    expect(data.connections).toEqual([
+      expect.objectContaining({ type: "credential", method: "oauth" }),
+    ]);
+    const sent = new Set(authorizations.slice(requestsBefore));
+    expect(sent).toEqual(new Set(["Bearer signed-in-key"]));
   });
 });
 

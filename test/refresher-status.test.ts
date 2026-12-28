@@ -3,15 +3,16 @@
  * epochs, refresh times from the store's throttle and retry hints, the
  * `status` event, and the built-in Actualyze signal.
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   validateCatalogPayload,
   type CatalogProviderRecord,
 } from "../src/catalog-evidence";
-import type {
-  DiscoveryResult,
-  DiscoveryTarget,
-  ProviderInventory,
+import {
+  discoverProvider,
+  type DiscoveryResult,
+  type DiscoveryTarget,
+  type ProviderInventory,
 } from "../src/discover";
 import {
   createRefresher,
@@ -165,6 +166,7 @@ const created: Refresher[] = [];
 
 afterEach(() => {
   for (const refresher of created.splice(0)) refresher.dispose();
+  vi.unstubAllEnvs();
 });
 
 type Discover = (
@@ -363,6 +365,137 @@ describe("credentialSource", () => {
       await refresher.sync();
       await flush();
       expect(record(refresher).credentialSource).toBe(source);
+    },
+  );
+});
+
+// ── Base URL placeholders ───────────────────────────────────────────────
+
+describe("a ${NAME} placeholder in settings.baseURL", () => {
+  it("is discovered and reported at the expanded address, by origin only", async () => {
+    vi.stubEnv("SCOUT_TEST_HOST", "gpu.example:8000");
+    vi.stubEnv("SCOUT_TEST_TENANT", "private-tenant");
+    const discover = byKey({ now: T0 });
+    const h = harness([
+      provider("local", {
+        baseURL: "http://${SCOUT_TEST_HOST}/${SCOUT_TEST_TENANT}/v1",
+      }),
+    ]);
+    const { refresher } = setup(h, discover);
+    await refresher.sync();
+    await flush();
+    expect(discover.mock.calls[0][0].baseURL).toBe(
+      "http://gpu.example:8000/private-tenant/v1",
+    );
+    expect(record(refresher).endpointOrigin).toMatchObject({
+      value: "http://gpu.example:8000",
+    });
+    expect(modelIDs(record(refresher))).toEqual(["via-none"]);
+    expect(JSON.stringify(refresher.catalog())).not.toContain("private-tenant");
+  });
+
+  describe.each([
+    [
+      "whose variable is unset, in the host",
+      { baseURL: "http://${SCOUT_TEST_UNSET}/v1" },
+    ],
+    [
+      "whose variable is unset, in the path",
+      { baseURL: "http://gpu.example/${SCOUT_TEST_UNSET}/v1" },
+    ],
+    [
+      "for a region that settings.region contradicts",
+      { baseURL: "http://${AWS_REGION}.example/v1", region: "eu-west-1" },
+    ],
+  ])("%s", (_label, settings) => {
+    const kept = () => provider("local", { ...settings, apiKey: "s" });
+    beforeEach(() => {
+      vi.stubEnv("AWS_REGION", "us-east-1");
+    });
+
+    it("is reported as unreachable without a request", async () => {
+      const { refresher } = setup(harness([kept()]), discoverProvider);
+      await refresher.sync();
+      await flush();
+      expect(record(refresher)).toMatchObject({
+        failure: { kind: "unreachable", at: iso(T0) },
+        modelListAttempt: "unreachable",
+        discovering: false,
+        lastGoodAt: null,
+        models: [],
+      });
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it("keeps the models already served under the same store key", async () => {
+      const clock = { now: T0 };
+      const store = createStore(() => clock.now);
+      const { keys } = eligibleTarget(kept(), new Set())!;
+      const lastGoodAt = iso(T0 - 20 * MINUTE);
+      store.seed({
+        ...keys,
+        providerID: "local",
+        credential: "settings",
+        inventory: inventory(["stored-model"], clock, {
+          completedAt: lastGoodAt,
+        }),
+      });
+      const { refresher } = setup(harness([kept()]), discoverProvider, {
+        clock,
+        store,
+        refreshIntervalMs: 10 * MINUTE,
+      });
+      await refresher.sync();
+      await flush();
+      const failed = record(refresher);
+      expect(failed).toMatchObject({
+        failure: { kind: "unreachable" },
+        lastGoodAt,
+      });
+      expect(modelIDs(failed)).toEqual(["stored-model"]);
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+  });
+
+  const BOUND = { integrationID: "acme" };
+  const ALIAS = { canonical: "console-provider" };
+  it.each([
+    [
+      "host of a provider bound to another integration",
+      "http://${SCOUT_TEST_SECRET}/v1",
+      BOUND,
+    ],
+    [
+      "path of a provider bound to another integration",
+      "http://gpu.example/${SCOUT_TEST_SECRET}/v1",
+      BOUND,
+    ],
+    [
+      "host of an alias with an inherited probe",
+      "http://${SCOUT_TEST_SECRET}/v1",
+      ALIAS,
+    ],
+    [
+      "path of an alias with an inherited probe",
+      "http://gpu.example/${SCOUT_TEST_SECRET}/v1",
+      ALIAS,
+    ],
+  ])(
+    "in the %s puts the variable in no request and no catalog",
+    async (_label, baseURL, extra) => {
+      vi.stubEnv("SCOUT_TEST_SECRET", "variable-value");
+      const h = harness([
+        provider("local", { baseURL, apiKey: "s", probe: "auto" }, extra),
+      ]);
+      h.credentials.set("acme", ACCOUNT_A);
+      const { refresher } = setup(h, discoverProvider);
+      await refresher.sync();
+      await flush();
+      expect(record(refresher).failure).toMatchObject({ kind: "unreachable" });
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(JSON.stringify(refresher.catalog())).not.toContain(
+        "variable-value",
+      );
     },
   );
 });

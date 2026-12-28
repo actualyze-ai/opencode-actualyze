@@ -104,6 +104,11 @@ const KEY_VISIBLE =
 
 interface ProviderFacts {
   readonly endpoint: ActualyzeEndpoint;
+  /**
+   * `settings.baseURL` has a `${NAME}` placeholder, which only the server
+   * half can expand, because its environment can differ from this one.
+   */
+  readonly placeholder: boolean;
 }
 
 /** What the dialog reads from OpenCode's integration and provider stores. */
@@ -397,6 +402,9 @@ async function readFacts(context: Context, ref: LocationRef): Promise<Facts> {
     provider: provider
       ? {
           endpoint: actualyzeEndpoint(provider.settings?.baseURL),
+          placeholder:
+            typeof provider.settings?.baseURL === "string" &&
+            provider.settings.baseURL.includes("${"),
         }
       : undefined,
     integration: integrationFacts(integration),
@@ -516,6 +524,25 @@ function keyAllowed(session: Session): boolean {
   );
 }
 
+/** The endpoint to show and link to, with a placeholder's origin from the catalog. */
+function shownEndpoint(session: Session): ActualyzeEndpoint | undefined {
+  if (!session.facts) return undefined;
+  const provider = session.facts.provider;
+  if (!provider) return defaultEndpoint();
+  if (!provider.placeholder) return provider.endpoint;
+  const recorded = session.data
+    ? findRecord(session.data, session.providerID)?.endpointOrigin
+    : undefined;
+  const origin =
+    recorded?.state === "known" ? recorded.value : provider.endpoint.origin;
+  // The path is not known here, so the endpoint counts as custom even on
+  // production's origin. A placeholder left in the host is no origin.
+  return {
+    origin: origin?.includes("${") ? undefined : origin,
+    customEndpoint: true,
+  };
+}
+
 function viewState(session: Session, data: BrowserData): ViewState {
   session.data = data;
   const providerID = session.providerID;
@@ -548,9 +575,7 @@ function viewState(session: Session, data: BrowserData): ViewState {
     pending: session.pending,
     connection,
     connected,
-    endpoint: facts
-      ? (facts.provider?.endpoint ?? defaultEndpoint())
-      : undefined,
+    endpoint: shownEndpoint(session),
     keyAllowed: keyAllowed(session),
     actualyzeKeys:
       (facts?.integrationID ?? providerID) === ACTUALYZE_INTEGRATION_ID,
@@ -1537,9 +1562,7 @@ function openLinks(session: Session): void {
 }
 
 function copyLink(session: Session, id: ActualyzeLinkID | undefined): void {
-  const origin = session.facts
-    ? (session.facts.provider?.endpoint ?? defaultEndpoint()).origin
-    : undefined;
+  const origin = shownEndpoint(session)?.origin;
   if (!origin || !id) return;
   session.tools?.copy(actualyzeLink(origin, id).url);
 }

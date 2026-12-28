@@ -58,7 +58,7 @@ import {
   type Binding,
   type DiscoveryStore,
 } from "./store";
-import type { TransformState } from "./transform";
+import { expandBaseURL, type TransformState } from "./transform";
 
 /** One provider entry read from the configuration, with its key resolved. */
 export interface ConfiguredEntry {
@@ -1241,8 +1241,12 @@ export function readConfiguredEntries(
     if (NEVER_PROBED_PROVIDER_IDS.has(providerID) || disabled.has(providerID))
       continue;
     if (settings.probe !== ACTUALYZE_PROBE_ID) continue;
-    const baseURL = nonEmptyString(settings.baseURL);
-    if (!baseURL || !isHttpURL(baseURL)) continue;
+    const configured = nonEmptyString(settings.baseURL);
+    if (!configured) continue;
+    // An entry with a placeholder is never confirmed, but its stored
+    // inventory is filed under the expanded address.
+    const baseURL = expandBaseURL(configured, settings.region, sources.env);
+    if (!isHttpURL(baseURL)) continue;
     const apiKey = nonEmptyString(settings.apiKey);
     if (!apiKey) continue;
     // OpenCode uses the first set variable of the provider's last `env` list
