@@ -89,7 +89,7 @@ export class TuiRenderer {
    * Replace a text node's content with colored spans. The reconciler's
    * `setProp("content")` stringifies anything but a string, so the
    * StyledText is assigned to the renderable directly. OpenTUI 0.5.17
-   * through 0.9.13 repaint on that assignment, including after the first
+   * through 0.9.18 repaint on that assignment, including after the first
    * render.
    */
   setStyledText(node: TuiNode<"text">, spans: readonly StyledSpan[]): void {

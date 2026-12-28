@@ -10,7 +10,7 @@
 - npm.
 - For the live harness and the live TUI scenarios only: an installed
   OpenCode 2 CLI (`opencode`). The scripts were last run against 2.6.7, while
-  the unit and E2E lanes test against 2.5.1. The TUI scenarios drive it
+  the unit and E2E lanes test against 2.6.6. The TUI scenarios drive it
   through [tuistory](https://www.npmjs.com/package/tuistory), which
   `npm install` adds as a dev dependency.
 
