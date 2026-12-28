@@ -582,6 +582,17 @@ interface ConfigDocument {
    * document), so this document may not decide their settings.
    */
   readonly rejected: readonly string[];
+  /**
+   * The policies that can deny a provider, including those OpenCode makes of
+   * `enabled_providers` and `disabled_providers`.
+   */
+  readonly policies: readonly ProviderPolicy[];
+}
+
+interface ProviderPolicy {
+  readonly action: "provider.use" | "integration.use";
+  readonly resource: string;
+  readonly effect: "allow" | "deny";
 }
 
 /** A document read from one source: absent, unusable, or parsed. */
@@ -597,135 +608,270 @@ function migratedProviderID(id: string): string {
   return id;
 }
 
+type Check = (value: unknown) => boolean;
+
 const isString = (value: unknown): value is string => typeof value === "string";
 
-const isStringRecord = (value: unknown): boolean =>
+const isStringRecord: Check = (value) =>
   isPlainRecord(value) && Object.values(value).every(isString);
 
 const isOneOf =
-  (...allowed: readonly unknown[]) =>
-  (value: unknown): boolean =>
+  (...allowed: readonly unknown[]): Check =>
+  (value) =>
     allowed.includes(value);
 
-const isTimeout = (value: unknown): boolean =>
+const isListOf =
+  (check: Check): Check =>
+  (value) =>
+    Array.isArray(value) && value.every(check);
+
+const isTimeout: Check = (value) =>
   value === false || (typeof value === "number" && Number.isFinite(value));
 
-/** An optional schema field: absent, or present and accepted by `check`. */
-function optionalField(
-  record: Record<string, unknown>,
-  key: string,
-  check: (value: unknown) => boolean,
+/**
+ * A record with every `required` key and no key missing from `fields`.
+ * OpenCode ignores a key its schema does not define, but another release may
+ * validate it and drop the entry, so an unknown key must not be accepted.
+ */
+const closedRecord =
+  (
+    fields: Readonly<Record<string, Check>>,
+    required: readonly string[] = [],
+  ): Check =>
+  (value) =>
+    isPlainRecord(value) &&
+    required.every((key) => Object.hasOwn(value, key)) &&
+    Object.entries(value).every(([key, item]) => {
+      const check = Object.hasOwn(fields, key) ? fields[key] : undefined;
+      return check !== undefined && check(item);
+    });
+
+const isBoolean = isOneOf(true, false);
+
+/** OpenCode replaces `{identity:<id>}` in a header with that identity's token. */
+const isHeaders: Check = (value) =>
+  isPlainRecord(value) &&
+  Object.values(value).every(
+    (item) => isString(item) && !item.includes("{identity:"),
+  );
+
+/**
+ * Settings of the openai-compatible and OpenAI packages and of this plugin,
+ * with the types they document. OpenCode takes any JSON value for them, but
+ * a later release may validate them too. `headers` is left out because
+ * OpenCode can send it in place of the key.
+ */
+const packageSettings: Readonly<Record<string, Check>> = {
+  apiKey: isString,
+  // OpenCode expands `${NAME}` when it resolves a model, which startup does not.
+  baseURL: (item) => isString(item) && !item.includes("${"),
+  probe: isString,
+  allowedTools: isPlainRecord,
+  body: isPlainRecord,
+  contextManagement: Array.isArray,
+  experimental: isPlainRecord,
+  extraBody: isPlainRecord,
+  forceReasoning: isBoolean,
+  include: isListOf(isString),
+  includeUsage: isBoolean,
+  logitBias: isPlainRecord,
+  logprobs: (item) => isBoolean(item) || Number.isSafeInteger(item),
+  maxCompletionTokens: Number.isSafeInteger,
+  maxToolCalls: Number.isSafeInteger,
+  metadata: isStringRecord,
+  name: isString,
+  native: isPlainRecord,
+  organization: isString,
+  parallelToolCalls: isBoolean,
+  previousResponseId: isString,
+  project: isString,
+  promptCacheKey: isString,
+  promptCacheRetention: isString,
+  provider: isString,
+  providerOptions: isPlainRecord,
+  queryParams: isStringRecord,
+  reasoningContext: isString,
+  reasoningEffort: isString,
+  reasoningMode: isString,
+  reasoningSummary: isString,
+  safetyIdentifier: isString,
+  serviceTier: isString,
+  store: isBoolean,
+  streamOptions: isPlainRecord,
+  strictJsonSchema: isBoolean,
+  structuredOutputs: isBoolean,
+  supportsStructuredOutputs: isBoolean,
+  systemMessageMode: isString,
+  textVerbosity: isString,
+  topLogprobs: Number.isSafeInteger,
+  truncation: isString,
+};
+
+/** OpenCode also defines `cache`, which counts as a possible rejection here. */
+const validSettings = closedRecord({
+  ...packageSettings,
+  timeout: isTimeout,
+  headerTimeout: isTimeout,
+  chunkTimeout: isTimeout,
+  compaction: closedRecord({ type: isOneOf("summary", "native") }, ["type"]),
+  transport: isOneOf("http", "websocket"),
+  encoding: isOneOf("zstd", "gzip", "none"),
+  tls: closedRecord({ cert: isString, key: isString, passphrase: isString }, [
+    "cert",
+    "key",
+  ]),
+});
+
+/**
+ * OpenCode also defines `family`, `compatibility`, `settings`,
+ * `capabilities`, `variants` and `cost`, which count as a possible
+ * rejection here.
+ */
+const validModel = closedRecord({
+  modelID: isString,
+  type: isString,
+  name: isString,
+  package: isString,
+  releaseDate: (item) => isString(item) && /^\d{4}-\d{2}(-\d{2})?$/u.test(item),
+  headers: isStringRecord,
+  body: isPlainRecord,
+  disabled: isBoolean,
+  limit: closedRecord({
+    context: Number.isSafeInteger,
+    input: Number.isSafeInteger,
+    output: Number.isSafeInteger,
+  }),
+  realtime: closedRecord(
+    {
+      protocol: isString,
+      transports: isListOf(isOneOf("webrtc", "websocket")),
+      auth: isOneOf("ephemeral", "none", "direct"),
+    },
+    ["protocol"],
+  ),
+});
+
+/**
+ * Whether startup can tell that OpenCode accepts a `providers.<id>` entry
+ * (`ConfigProvider.Info`) and uses its address and key as written. OpenCode
+ * drops a rejected entry whole, address and key included. The fields are
+ * those of OpenCode 2.6.6, except `canonical` and `compatibility`, which
+ * count as a possible rejection, and `identity`, whose token OpenCode sends
+ * in place of the entry's key.
+ */
+export const acceptedProviderEntry = closedRecord({
+  name: isString,
+  env: isListOf(isString),
+  package: isString,
+  settings: validSettings,
+  headers: isHeaders,
+  body: isPlainRecord,
+  discovery: closedRecord(
+    {
+      format: isOneOf("openai", "openrouter", "litellm"),
+      path: (item) => isString(item) && /^\/(?![/\\])[^\\\s]*$/u.test(item),
+    },
+    ["format"],
+  ),
+  models: (item) =>
+    isPlainRecord(item) && Object.values(item).every(validModel),
+});
+
+function isProviderPolicy(value: unknown): value is ProviderPolicy {
+  return (
+    isPlainRecord(value) &&
+    (value.action === "provider.use" || value.action === "integration.use") &&
+    isString(value.resource) &&
+    // The older form of `mcp.use`, `skill.use` and `plugin.use`.
+    !(
+      value.action === "integration.use" &&
+      /^(mcp|skill|plugin):/.test(value.resource)
+    ) &&
+    (value.effect === "allow" || value.effect === "deny")
+  );
+}
+
+/** A document's provider policies in OpenCode's order (`normalizePolicies`). */
+function providerPolicies(parsed: Record<string, unknown>): ProviderPolicy[] {
+  const policies: ProviderPolicy[] = [];
+  const enabled = parsed.enabled_providers;
+  if (enabled !== undefined) {
+    policies.push({ action: "provider.use", resource: "*", effect: "deny" });
+    if (Array.isArray(enabled))
+      for (const id of enabled.filter(isString))
+        policies.push({
+          action: "provider.use",
+          resource: migratedProviderID(id),
+          effect: "allow",
+        });
+  }
+  if (Array.isArray(parsed.disabled_providers))
+    for (const id of parsed.disabled_providers.filter(isString))
+      policies.push({
+        action: "provider.use",
+        resource: migratedProviderID(id),
+        effect: "deny",
+      });
+  const experimental = isPlainRecord(parsed.experimental)
+    ? parsed.experimental.policies
+    : undefined;
+  for (const list of [experimental, parsed.policies])
+    if (Array.isArray(list)) policies.push(...list.filter(isProviderPolicy));
+  return policies;
+}
+
+/** OpenCode's policy matcher (`Wildcard.match`). */
+function matchesPattern(
+  input: string,
+  pattern: string,
+  ignoreCase: boolean,
 ): boolean {
-  return !Object.hasOwn(record, key) || check(record[key]);
-}
-
-/** A record none of whose `keys` is present. */
-function lacks(
-  record: Record<string, unknown>,
-  keys: readonly string[],
-): boolean {
-  return keys.every((key) => !Object.hasOwn(record, key));
-}
-
-/**
- * Provider settings OpenCode 2.4.6's `ConfigProvider.Settings` accepts.
- * Those are the fields it names with their types and any other JSON value.
- * `cache` is not checked here, so its presence counts as a possible
- * rejection.
- */
-function validSettings(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false;
-  return (
-    lacks(value, ["cache"]) &&
-    optionalField(value, "timeout", isTimeout) &&
-    optionalField(value, "headerTimeout", isTimeout) &&
-    optionalField(value, "chunkTimeout", isTimeout) &&
-    optionalField(
-      value,
-      "compaction",
-      (item) => isPlainRecord(item) && isOneOf("summary", "native")(item.type),
-    ) &&
-    optionalField(value, "transport", isOneOf("http", "websocket")) &&
-    optionalField(value, "encoding", isOneOf("zstd", "gzip", "none")) &&
-    optionalField(
-      value,
-      "tls",
-      (item) =>
-        isPlainRecord(item) &&
-        isString(item.cert) &&
-        isString(item.key) &&
-        optionalField(item, "passphrase", isString),
-    )
-  );
-}
-
-function validLimit(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false;
-  return ["context", "input", "output"].every((key) =>
-    optionalField(value, key, (item) => Number.isSafeInteger(item)),
+  const source = pattern
+    .replaceAll("\\", "/")
+    .replace(/[.+^${}()|[\]]/g, "\\$&")
+    .replaceAll("*", ".*")
+    .replaceAll("?", ".")
+    .replace(/ \.\*$/, "( .*)?");
+  return new RegExp(`^${source}$`, ignoreCase ? "si" : "s").test(
+    input.replaceAll("\\", "/"),
   );
 }
 
 /**
- * A model entry OpenCode 2.4.6's `ConfigProvider` model schema accepts,
- * for the fields checked here. A field with a type not checked here
- * (`type`, `family`, `compatibility`, `settings`, `capabilities`,
- * `variants`, `cost`) counts as a possible rejection.
+ * Whether an `integration.use` pattern could match the provider's
+ * connection, `<id>` or `<id>#<account>`. Startup cannot see the account.
  */
-function validModel(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false;
-  return (
-    lacks(value, [
-      "type",
-      "family",
-      "compatibility",
-      "settings",
-      "capabilities",
-      "variants",
-      "cost",
-    ]) &&
-    optionalField(value, "modelID", isString) &&
-    optionalField(value, "name", isString) &&
-    optionalField(value, "package", isString) &&
-    optionalField(
-      value,
-      "releaseDate",
-      (item) => isString(item) && /^\d{4}-\d{2}(-\d{2})?$/u.test(item),
-    ) &&
-    optionalField(value, "headers", isStringRecord) &&
-    optionalField(value, "body", isPlainRecord) &&
-    optionalField(value, "disabled", (item) => typeof item === "boolean") &&
-    optionalField(value, "limit", validLimit)
-  );
+function mayMatchConnection(resource: string, id: string): boolean {
+  const pattern = resource.toLowerCase().replaceAll("\\", "/");
+  const name = id.toLowerCase().replaceAll("\\", "/");
+  const end = pattern.search(/[*?#]/);
+  if (end === -1) return pattern === name;
+  const literal = pattern.slice(0, end).trimEnd();
+  if (name.startsWith(literal) && pattern[end] !== "#") return true;
+  return literal === name || name.startsWith(`${literal}#`);
 }
 
 /**
- * Whether OpenCode 2.4.6 accepts a `providers.<id>` entry
- * (`ConfigProvider.Info`, decoded with excess properties ignored, so a key
- * the schema does not define is ignored here too). `canonical` and
- * `compatibility` are not checked, so their presence counts as a possible
- * rejection.
+ * Whether a document's policies may deny a provider. Its last matching
+ * statement decides. OpenCode ignores case only on Windows, so a deny counts
+ * in any case and an allow only in the exact one.
  */
-export function acceptedProviderEntry(entry: unknown): boolean {
-  if (!isPlainRecord(entry)) return false;
-  return (
-    lacks(entry, ["canonical", "compatibility"]) &&
-    optionalField(entry, "name", isString) &&
-    optionalField(
-      entry,
-      "env",
-      (item) => Array.isArray(item) && item.every(isString),
-    ) &&
-    optionalField(entry, "package", isString) &&
-    optionalField(entry, "settings", validSettings) &&
-    optionalField(entry, "headers", isStringRecord) &&
-    optionalField(entry, "body", isPlainRecord) &&
-    optionalField(
-      entry,
-      "models",
-      (item) => isPlainRecord(item) && Object.values(item).every(validModel),
-    )
-  );
+function mayDeny(policies: readonly ProviderPolicy[], id: string): boolean {
+  const provider = policies
+    .filter(({ action }) => action === "provider.use")
+    .reverse()
+    .find(({ resource, effect }) =>
+      matchesPattern(id, resource, effect === "deny"),
+    );
+  const integration = policies
+    .filter(({ action }) => action === "integration.use")
+    .reverse()
+    .find(
+      ({ resource, effect }) =>
+        resource === "*" ||
+        (effect === "deny" && mayMatchConnection(resource, id)),
+    );
+  return provider?.effect === "deny" || integration?.effect === "deny";
 }
 
 function parseDocument(
@@ -752,7 +898,13 @@ function parseDocument(
     .map(([id]) => id);
   return {
     kind: "document",
-    document: { providers, disabled, legacy, rejected },
+    document: {
+      providers,
+      disabled,
+      legacy,
+      rejected,
+      policies: providerPolicies(parsed),
+    },
   };
 }
 
@@ -789,12 +941,14 @@ const GLOBAL_PROJECT_ID = "global";
  * flag depends on config, `OPENCODE_FLAGS` and the release channel, which
  * startup cannot resolve, so the overlay counts whenever it exists. The
  * result is `all` when the project ID is missing or not a single path
- * segment, or when the overlay cannot be checked, read or parsed.
+ * segment, when the overlay cannot be checked, read or parsed or when it
+ * denies a pattern or an integration. Its policies by name go to `policies`.
  */
 function overlayProviders(
   globalDirectory: string,
   projectID: unknown,
   env: ConfigSources["env"],
+  policies: ProviderPolicy[],
 ): AffectedProviders {
   if (
     !isString(projectID) ||
@@ -815,6 +969,12 @@ function overlayProviders(
     if (result.kind === "invalid") return "all";
     if (result.kind === "absent") continue;
     const { providers, legacy, disabled } = result.document;
+    for (const policy of result.document.policies) {
+      if (policy.effect === "allow") continue;
+      if (policy.action !== "provider.use" || /[*?]/.test(policy.resource))
+        return "all";
+      policies.push(policy);
+    }
     for (const id of [...Object.keys(providers), ...legacy, ...disabled])
       ids.add(id);
   }
@@ -890,10 +1050,12 @@ function projectDirectories(
  * reproduced here (`hostFoldMatches`), when a managed preference plist may
  * exist, when the host may read Group Policy, or when a config path cannot
  * be checked, read or parsed. It names a provider when the overlay sets or
- * disables it, when a V1 `provider` block sets it, or when OpenCode's
- * provider schema could reject one of its entries. Managed policies,
- * integration (Console) documents and well-known documents load below 1, so
- * a setting that 1 to 9 set wins over theirs.
+ * disables it, when a V1 `provider` block sets it, when a policy may deny it
+ * or when OpenCode's provider schema could reject one of its entries.
+ * Integration (Console) documents and well-known documents load below 1, so
+ * a setting that 1 to 9 set wins over theirs. Their policies outrank those
+ * of 1 to 9, and an `identity` or a header only they set still applies.
+ * Startup cannot see either.
  */
 export function readConfiguration(sources: ConfigSources): Configuration {
   const { env, cwd } = sources;
@@ -917,6 +1079,7 @@ export function readConfiguration(sources: ConfigSources): Configuration {
   const documents: ConfigDocument[] = [];
   let all = !hostFoldMatches(sources.app, env);
   const affected = new Set<string>();
+  const overlayPolicies: ProviderPolicy[] = [];
   const add = (result: ReadResult): void => {
     if (result.kind === "invalid") all = true;
     if (result.kind !== "document") return;
@@ -976,7 +1139,12 @@ export function readConfiguration(sources: ConfigSources): Configuration {
       if (visible(directory, ".opencode") && isDirectory(dotDirectory))
         readDirectory(dotDirectory);
     }
-    const overlay = overlayProviders(globalDirectory, sources.projectID, env);
+    const overlay = overlayProviders(
+      globalDirectory,
+      sources.projectID,
+      env,
+      overlayPolicies,
+    );
     if (overlay === "all") all = true;
     else for (const id of overlay) affected.add(id);
   }
@@ -990,6 +1158,13 @@ export function readConfiguration(sources: ConfigSources): Configuration {
     (platform === "darwin" ? preferencePaths(currentUser()) : []);
   if (hasManagedPreferences(preferences)) all = true;
   if (readsGroupPolicy(platform, sources.app)) all = true;
+
+  for (const id of documents.flatMap((each) => Object.keys(each.providers)))
+    if (
+      mayDeny(overlayPolicies, id) ||
+      documents.some(({ policies }) => mayDeny(policies, id))
+    )
+      affected.add(id);
 
   return { documents, unfolded: all ? "all" : affected };
 }
@@ -1007,6 +1182,21 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+/** String headers merged by case-insensitive name (`Provider.mergeHeaders`). */
+function mergeHeaders(
+  base: Readonly<Record<string, string>>,
+  overlay: unknown,
+): Record<string, string> {
+  if (!isPlainRecord(overlay)) return { ...base };
+  const merged = new Map<string, [string, string]>();
+  for (const [name, value] of [
+    ...Object.entries(base),
+    ...Object.entries(overlay),
+  ])
+    if (isString(value)) merged.set(name.toLowerCase(), [name, value]);
+  return Object.fromEntries(merged.values());
+}
+
 /**
  * The entries startup discovery may read. In each, `settings.probe` is the
  * Actualyze probe, `settings.baseURL` is an http(s) URL and
@@ -1014,16 +1204,19 @@ function nonEmptyString(value: unknown): string | undefined {
  * document override those of an earlier one key by key, as OpenCode merges
  * them. A provider the refresher never targets is left out too. That is
  * one named in `disabled_providers` by any document and the never-probed
- * ids. An entry
- * is `confirmed` unless `readConfiguration` lists its provider as
- * unfolded.
+ * ids. An entry is `confirmed` unless `readConfiguration` lists its
+ * provider as unfolded or the environment holds another key for it.
  */
 export function readConfiguredEntries(
   sources: ConfigSources,
 ): ConfiguredEntry[] {
   const merged = new Map<
     string,
-    { settings: Record<string, unknown>; headers: unknown }
+    {
+      settings: Record<string, unknown>;
+      headers: Record<string, string>;
+      variables: readonly string[];
+    }
   >();
   const disabled = new Set<string>();
   const { documents, unfolded } = readConfiguration(sources);
@@ -1035,12 +1228,16 @@ export function readConfiguredEntries(
       const settings = isPlainRecord(entry.settings) ? entry.settings : {};
       merged.set(providerID, {
         settings: { ...(previous?.settings ?? {}), ...settings },
-        headers: entry.headers ?? previous?.headers,
+        headers: mergeHeaders(previous?.headers ?? {}, entry.headers),
+        variables: Array.isArray(entry.env)
+          ? entry.env.filter(isString)
+          : (previous?.variables ??
+            (providerID === ACTUALYZE_INTEGRATION_ID ? [ACTUALYZE_ENV] : [])),
       });
     }
   }
   const entries: ConfiguredEntry[] = [];
-  for (const [providerID, { settings, headers }] of merged) {
+  for (const [providerID, { settings, headers, variables }] of merged) {
     if (NEVER_PROBED_PROVIDER_IDS.has(providerID) || disabled.has(providerID))
       continue;
     if (settings.probe !== ACTUALYZE_PROBE_ID) continue;
@@ -1048,22 +1245,20 @@ export function readConfiguredEntries(
     if (!baseURL || !isHttpURL(baseURL)) continue;
     const apiKey = nonEmptyString(settings.apiKey);
     if (!apiKey) continue;
-    const stringHeaders = isPlainRecord(headers)
-      ? Object.fromEntries(
-          Object.entries(headers).filter(
-            (pair): pair is [string, string] => typeof pair[1] === "string",
-          ),
-        )
-      : undefined;
+    // OpenCode uses the first set variable of the provider's last `env` list
+    // before `settings.apiKey`.
+    const fromEnvironment = variables
+      .map((name) => sources.env[name])
+      .find((value) => !!value);
+    const replaced =
+      fromEnvironment !== undefined && fromEnvironment !== apiKey;
     entries.push({
       providerID,
       baseURL,
       apiKey,
       probe: ACTUALYZE_PROBE_ID,
-      ...(stringHeaders && Object.keys(stringHeaders).length > 0
-        ? { headers: stringHeaders }
-        : {}),
-      confirmed: unfolded !== "all" && !unfolded.has(providerID),
+      ...(Object.keys(headers).length > 0 ? { headers } : {}),
+      confirmed: unfolded !== "all" && !unfolded.has(providerID) && !replaced,
     });
   }
   return entries;

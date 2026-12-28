@@ -429,9 +429,10 @@ that an environment value supplies stays literal unless the original
 document already contains a `{file:` token. Comments and trailing commas
 are accepted.
 
-A key is sent at setup only when the plugin can establish that OpenCode
-will use that entry's base URL, key and probe under the configuration rules
-of OpenCode 2.4.5 and 2.4.6, which later releases are assumed to follow.
+A key is sent at setup only when the sources the plugin can read show that
+OpenCode will use that entry's base URL, key and probe. The plugin applies
+the configuration rules of OpenCode 2.4.5 and 2.4.6, which later releases
+are assumed to follow.
 Otherwise the entry gets its stored inventory at once and its models once
 loading finishes. The request is skipped for every entry in these cases:
 
@@ -461,10 +462,27 @@ The request is skipped for the providers named in these cases:
   directory) sets or disables them.
 - A V1 `provider` block sets them.
 - One of their entries has a field OpenCode's schema could reject, which
-  makes OpenCode drop that entry.
+  makes OpenCode drop that entry. A field or setting the plugin does not
+  know counts too, a misspelled one among them. `acceptedProviderEntry` in
+  `src/startup.ts` lists the ones it knows.
+- One of their entries has a setting that changes what OpenCode sends or
+  where. That is an `identity` (from OpenCode 2.5.1 on, its token replaces
+  the key), a header with `{identity:<id>}` in it, `settings.headers` or a
+  `${NAME}` placeholder in `baseURL`.
+- The first variable of the provider's `env` list that is set holds another
+  key. OpenCode uses that one first. Without an `env` list, `actualyze`
+  reads `ACTUALYZE_API_KEY`.
+- `enabled_providers` in a file leaves them out, or a policy in a file may
+  deny them.
 
 Console and remote (well-known) configuration load below your own files,
-so they cannot replace a setting the plugin reads.
+so they cannot replace a base URL, key or probe the plugin reads. They can
+still add an `identity`, an `env` list or a header to the same provider or
+deny it.
+OpenCode also uses a key you connected in OpenCode before the one in a
+file. The plugin cannot see any of this at setup. The key in your files then
+goes to the base URL in your files, although OpenCode itself would send
+something else there or nothing.
 
 Several such entries are discovered at the same time, so the wait is one
 budget. They go through the same job path as every other discovery. An
