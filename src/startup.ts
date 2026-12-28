@@ -828,7 +828,7 @@ function matchesPattern(
 ): boolean {
   const source = pattern
     .replaceAll("\\", "/")
-    .replace(/[.+^${}()|[\]]/g, "\\$&")
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
     .replaceAll("*", ".*")
     .replaceAll("?", ".")
     .replace(/ \.\*$/, "( .*)?");
