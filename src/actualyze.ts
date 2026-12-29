@@ -20,8 +20,7 @@
  * so `/connect` does not offer two Actualyze entries. The config provider
  * plugin runs after external plugins and merges config settings key by key
  * over the built-in record, so an explicit `settings.baseURL` wins over the
- * base URL the record starts from: `ACTUALYZE_OPENAI_BASE_URL` when it holds
- * an http(s) URL, else the production endpoint.
+ * base URL the record starts from (see `actualyzeBaseURL`).
  *
  * An earlier plugin's `actualyze` provider with `activation: "auto"` and no
  * `integrationID` of its own is gated by the `actualyze` integration, so the
@@ -37,6 +36,7 @@ import {
   ACTUALYZE_PACKAGE,
   ACTUALYZE_PROBE_ID,
   ACTUALYZE_PROVIDER_ID,
+  UNUSABLE_BASE_URL,
 } from "./constants";
 import type { ProviderEditor } from "./transform";
 
@@ -91,17 +91,25 @@ export function normalizeEndpointURL(value: string): string | undefined {
 }
 
 /**
- * The base URL the built-in provider starts from: `ACTUALYZE_OPENAI_BASE_URL`,
- * normalized, when it holds an http(s) URL, else the production endpoint.
+ * The base URL the built-in provider starts from: the production endpoint
+ * while `ACTUALYZE_OPENAI_BASE_URL` is unset or blank, else its value,
+ * normalized. A value that is not an http(s) URL or holds a `${NAME}`
+ * placeholder gives `UNUSABLE_BASE_URL`, never production, because the key
+ * is meant for another server.
  */
 export function actualyzeBaseURL(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
-  const value = env[ACTUALYZE_BASE_URL_ENV];
-  return (
-    (value === undefined ? undefined : normalizeEndpointURL(value)) ??
-    ACTUALYZE_BASE_URL
-  );
+  const value = env[ACTUALYZE_BASE_URL_ENV]?.trim();
+  if (!value) return ACTUALYZE_BASE_URL;
+  const normalized = normalizeEndpointURL(value);
+  // Parsing a URL decodes `%7B` in the host and encodes `{` in the path, so
+  // only both forms together show every placeholder.
+  return normalized === undefined ||
+    value.includes("${") ||
+    normalized.includes("${")
+    ? UNUSABLE_BASE_URL
+    : normalized;
 }
 
 export function actualyzeProviderInfo(

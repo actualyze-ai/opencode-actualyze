@@ -6,8 +6,8 @@ import type {
 } from "./catalog-evidence";
 import { actualyzeBaseURL, normalizeEndpointURL } from "./actualyze";
 import {
-  addressPlaceholders,
   shownAddress,
+  UNUSABLE_IN_TERMINAL,
   type AddressIssue,
   type AddressPlaceholders,
 } from "./base-url";
@@ -17,6 +17,7 @@ import {
   ACTUALYZE_LINK_PATHS,
   ACTUALYZE_PROBE_ID,
   ACTUALYZE_PROVIDER_ID,
+  UNUSABLE_BASE_URL,
 } from "./constants";
 
 // ── Provider ────────────────────────────────────────────────────────────
@@ -82,7 +83,11 @@ export function placeholderEndpoint(
   const { origin, issue } = shownAddress(placeholders, reported);
   // The path is not known here, so the endpoint counts as custom even on
   // production's origin.
-  return { origin, customEndpoint: true, ...(issue ? { issue } : {}) };
+  return {
+    origin,
+    customEndpoint: !placeholders.unusableVariable,
+    ...(issue ? { issue } : {}),
+  };
 }
 
 const BUILT_IN_URL = normalizeEndpointURL(ACTUALYZE_BASE_URL);
@@ -128,12 +133,8 @@ export function defaultEndpoint(
     {},
 ): ActualyzeEndpoint {
   const baseURL = actualyzeBaseURL(env);
-  const placeholders = addressPlaceholders({
-    id: ACTUALYZE_PROVIDER_ID,
-    settings: { baseURL },
-  });
-  return placeholders
-    ? placeholderEndpoint(placeholders, undefined)
+  return baseURL === UNUSABLE_BASE_URL
+    ? { origin: undefined, customEndpoint: false, issue: UNUSABLE_IN_TERMINAL }
     : actualyzeEndpoint(baseURL);
 }
 

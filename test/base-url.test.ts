@@ -5,6 +5,7 @@ import {
   type ShownAddress,
 } from "../src/base-url";
 import { knownScalar, unknownScalar } from "../src/catalog-evidence";
+import { UNUSABLE_BASE_URL } from "../src/constants";
 
 type Provider = NonNullable<Parameters<typeof addressPlaceholders>[0]>;
 
@@ -280,6 +281,31 @@ describe("the address shown for a base URL with placeholders", () => {
         ?.kind,
     ).toBe("unknown");
   });
+
+  it.each<[string, Reported]>([
+    ["without a record", NO_RECORD],
+    ["with the record of an address that formed no URL", UNKNOWN],
+    ["with an origin kept from before", known("https://app.actualyze.ai")],
+  ])(
+    "blames ACTUALYZE_OPENAI_BASE_URL for the built-in provider's unusable address %s",
+    (_label, reported) => {
+      const { origin, issue } = shown(UNUSABLE_BASE_URL, reported, {
+        id: "actualyze",
+        integrationID: "actualyze",
+      });
+      expect(origin).toBeUndefined();
+      expect(issue?.kind).toBe("blocking");
+      expect(issue?.summary).toBe(
+        "ACTUALYZE_OPENAI_BASE_URL is not a usable address",
+      );
+      expect(issue?.unusableVariable).toBe("server");
+      expect(issue?.advice).toMatch(
+        /environment of OpenCode's server, set ACTUALYZE_OPENAI_BASE_URL to a full address/,
+      );
+      expect(issue?.advice).toMatch(/unset it to use app\.actualyze\.ai/);
+      expect(issue?.advice).not.toMatch(/settings\.baseURL|this terminal/i);
+    },
+  );
 
   it.each<[string, Reported, Partial<Provider>]>([
     ["without a record", NO_RECORD, {}],

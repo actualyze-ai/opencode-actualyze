@@ -520,11 +520,18 @@ interface ViewState {
   readonly actualyzeKeys: boolean;
 }
 
+/**
+ * Whether `k` may ask for a key. Not while this terminal's
+ * `ACTUALYZE_OPENAI_BASE_URL` is unusable and the provider is hidden: the
+ * key is meant for another server, and a background service without the
+ * variable would send it to production.
+ */
 function keyAllowed(session: Session): boolean {
   const facts = session.facts;
   return (
     facts !== undefined &&
     session.pending?.phase !== "saving" &&
+    shownEndpoint(session)?.issue?.unusableVariable !== "terminal" &&
     canEnterKey(facts.integrationID, facts.integration)
   );
 }
@@ -607,8 +614,11 @@ function failureCopy(
   failure: ProviderFailure,
   wait: number | undefined,
   providerID: string,
-  issue: AddressIssue | undefined,
+  shownIssue: AddressIssue | undefined,
 ): FailureCopy {
+  // The failure is the server's, so this terminal's variable did not cause it.
+  const issue =
+    shownIssue?.unusableVariable === "terminal" ? undefined : shownIssue;
   const status = failure.httpStatus;
   const retry = retrySentence(wait);
   const setting = baseURLSetting(providerID);
@@ -645,7 +655,9 @@ function failureCopy(
       if (issue?.kind === "blocking")
         return {
           headline: "No request sent",
-          title: `The address is incomplete: ${issue.summary}`,
+          title: issue.unusableVariable
+            ? issue.summary
+            : `The address is incomplete: ${issue.summary}`,
           body: issue.advice.replaceAll("settings.baseURL", setting),
           role: "warn",
         };
@@ -739,7 +751,9 @@ function headerSegments(view: ViewState, width: number): Segment[] {
   // Long variable names push out the badge, then the names themselves.
   const summary =
     issue && textWidth(issue.summary) > room
-      ? "settings.baseURL is incomplete"
+      ? issue.unusableVariable
+        ? "no usable address"
+        : "settings.baseURL is incomplete"
       : issue?.summary;
   if (
     endpoint?.customEndpoint &&
@@ -1111,7 +1125,33 @@ function replaceCard(
 const HEADERS_NOTICE =
   "Discovery uses the provider's configured headers, not the connected key.";
 
+/** No key while `ACTUALYZE_OPENAI_BASE_URL` is unusable: the address comes first. */
+function unusableVariableCard(
+  view: ViewState,
+  issue: AddressIssue,
+  width: number,
+): BrowserFrameCard {
+  const writer = new CardWriter("warn", width);
+  writer.title(issue.summary);
+  writer.text(issue.advice);
+  if (issue.unusableVariable === "server" && view.keyAllowed) {
+    writer.blank();
+    writer.text(
+      `You can connect a key with k now. Until the address is fixed, the key still goes to any address your configuration names for Actualyze, here or in another project. ${KEY_VISIBLE}`,
+      "muted",
+    );
+  }
+  return replaceCard(writer, [
+    keyAction(view),
+    LINKS_ACTION,
+    connectionsAction(),
+    BROWSE_ACTION,
+  ]);
+}
+
 function noKeyCard(view: ViewState, width: number): BrowserFrameCard {
+  const issue = view.endpoint?.issue;
+  if (issue?.unusableVariable) return unusableVariableCard(view, issue, width);
   const writer = new CardWriter("muted", width);
   const origin = view.endpoint?.origin;
   writer.title("Connect an Actualyze API key");
@@ -1332,7 +1372,9 @@ function describeRow(
       const writer = new CardWriter("warn", width);
       writer.title("Model Scout's server half did not answer");
       writer.text(
-        "The catalog status is unknown. Connecting a key still works.",
+        view.endpoint?.issue?.unusableVariable === "terminal"
+          ? `The catalog status is unknown. ${view.endpoint.issue.summary}. ${view.endpoint.issue.advice}`
+          : "The catalog status is unknown. Connecting a key still works.",
       );
       const key = keyLabel(view.connection, undefined);
       writer.text(
@@ -1514,7 +1556,9 @@ function linksCard(
           ? `No app links: ${setting} is not an http(s) URL.`
           : issue.kind === "unknown"
             ? `No app links yet: Model Scout does not know the address of ${setting} (${issue.summary}).`
-            : `No app links: ${setting} has no complete address (${issue.summary}).`,
+            : issue.unusableVariable
+              ? `No app links: ${issue.summary}. ${issue.advice}`
+              : `No app links: ${setting} has no complete address (${issue.summary}).`,
         issue?.kind === "unknown" ? "muted" : "warn",
       ),
     );

@@ -58,6 +58,17 @@ export const ACTUALYZE_BASE_URL = "https://app.actualyze.ai/openai/v1";
  * configured `settings.baseURL` still replaces it.
  */
 export const ACTUALYZE_BASE_URL_ENV = "ACTUALYZE_OPENAI_BASE_URL";
+/**
+ * The built-in provider's base URL while {@link ACTUALYZE_BASE_URL_ENV} holds
+ * no usable address: a placeholder whose name no launcher sets. OpenCode
+ * refuses to build a model whose base URL keeps a placeholder, before it
+ * loads the provider's package, and shows the name in its error. Without a
+ * base URL, a configured `package` such as `@opencode/ai/providers/openai`
+ * would send the key to that vendor's own address. The name must not start
+ * with the variable's name and a `=`: on macOS, Node then returns the value
+ * of the variable itself.
+ */
+export const UNUSABLE_BASE_URL = `\${a full http(s) address in ${ACTUALYZE_BASE_URL_ENV}}`;
 /** The host's native Chat Completions package for openai-compatible APIs. */
 export const ACTUALYZE_PACKAGE = "@opencode/ai/providers/openai-compatible";
 export const ACTUALYZE_ENV = "ACTUALYZE_API_KEY";

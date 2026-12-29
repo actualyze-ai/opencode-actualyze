@@ -62,7 +62,8 @@ The plugin adds this provider to OpenCode's catalog:
 | `settings.probe`   | `actualyze`                                |
 
 When the OpenCode server's environment sets `ACTUALYZE_OPENAI_BASE_URL` to
-an http or https URL, `settings.baseURL` is that URL instead (see
+an http or https URL, `settings.baseURL` is that URL instead. With an
+unusable value the provider has no address (see
 [Another Actualyze environment](#another-actualyze-environment)).
 
 It also registers an Actualyze integration, which is what `/connect` and
@@ -99,12 +100,27 @@ A tool that launches OpenCode for one run against another environment can
 set `ACTUALYZE_OPENAI_BASE_URL` instead, for example
 `https://actualyze.example.com/openai/v1`. The built-in provider then
 starts from that base URL rather than production, so neither discovery nor
-chat in that run sends the key to production. A value that is not an http
-or https URL is ignored. A `settings.baseURL` in your config takes
-precedence over the variable. Like `ACTUALYZE_API_KEY`, the variable is read
-from the environment of the OpenCode server, which for the background
-service is its own (see
+chat in that run sends the key to production. A `settings.baseURL` in your
+config takes precedence over the variable. Like `ACTUALYZE_API_KEY`, the
+variable is read from the environment of the OpenCode server, which for the
+background service is its own (see
 [The background service](#the-background-service-and-environment-variables)).
+
+The variable has to hold a full http or https URL. With any other value,
+such as `actualyze.example.com/openai/v1` without `https://`, the built-in
+provider has no address, so discovery and chat send nothing through it. Your
+key is probably for another server then, so the plugin does not fall back to
+production. `/actualyze` and `/modelscout` name the variable without
+showing its value. A chat request fails with `a full http(s) address in
+ACTUALYZE_OPENAI_BASE_URL is required to resolve the provider endpoint`. Fix
+the variable or unset it, then restart OpenCode. A `settings.baseURL` in your
+config works as usual meanwhile.
+
+- An empty or blank value counts as unset, which means production.
+- `${NAME}` placeholders are not replaced in this variable, so a value with
+  one is unusable. Write the full address, or use a placeholder in
+  `settings.baseURL`, where it is replaced.
+- A `baseURL` you set on a single model or variant still applies to it.
 
 Any `providers.actualyze` entry in your config makes OpenCode list the
 provider even without a key. Discovery then runs without credentials, and
@@ -169,7 +185,8 @@ points anywhere other than the production endpoint, the header adds a
 `custom endpoint` badge, and every app link uses that endpoint's origin.
 While the provider is hidden for lack of a key, the header reads
 `ACTUALYZE_OPENAI_BASE_URL` from the terminal's own environment, which is
-the server's when you run `opencode --standalone`. The line under the header says where
+the server's when you run `opencode --standalone`. When that variable holds no
+usable address, the header says so and the card says how to fix it. The line under the header says where
 things stand, and names the key in use: the connection's label in quotes,
 `ACTUALYZE_API_KEY` for the environment variable, or `settings.apiKey`.
 
@@ -191,32 +208,32 @@ refused on every chat request.
 
 ### States
 
-| Status line                                                         | What it means                                                                                                                            | What to do                                                                                                                              |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `○ Loading…`                                                        | `/actualyze` is reading OpenCode's model lists and the plugin's catalog.                                                                 | Wait.                                                                                                                                   |
-| `▲ OpenCode's model lists did not load`                             | OpenCode did not answer with its provider and model lists. The error is shown below the status line.                                     | `r` reads them again.                                                                                                                   |
-| `○ Not connected`                                                   | OpenCode has no Actualyze key.                                                                                                           | Create a key in the app, then press `k` and paste it. The card lists the steps.                                                         |
-| `○ Saving key…`                                                     | You submitted a key and OpenCode has not confirmed it yet.                                                                               | Wait. Closing the dialog does not undo a completed save.                                                                                |
-| `▲ Save not confirmed`                                              | Saving failed or took longer than 15 seconds. OpenCode may have stored the key anyway.                                                   | Check with `c` before trying again with `k`.                                                                                            |
-| `○ Checking the current connection…`                                | The key is saved and the plugin has no result for it yet. After 20 seconds the line reads "Still checking the current connection…".      | Wait. No inference request is sent.                                                                                                     |
-| `○ Checking the connection…`                                        | A key is connected and the plugin is still resolving it.                                                                                 | Wait.                                                                                                                                   |
-| `○ Loading models…`                                                 | The first model list for this key is on its way.                                                                                         | Wait.                                                                                                                                   |
-| `● Catalog accessible · key "Work" · 11 models · checked 2 min ago` | The model list answered. The count is chat models, as in `/modelscout`; the filter row reports hidden embeddings.                        | Browse them; `enter` on a model opens the model picker with it highlighted.                                                             |
-| `▲ No models for this key`                                          | The catalog answered with an empty list: the key works, but its team has no model access yet.                                            | Ask a workspace admin. `y` copies the Catalog link.                                                                                     |
-| `▲ Key rejected (401)`                                              | Actualyze answers this way for a revoked or expired key, a key without the inference scope, or a key from another Actualyze environment. | `k` for another key, `y` to copy the API Keys link, `c` for connections.                                                                |
-| `▲ Access denied (403)`                                             | Actualyze refused the model list request for this key.                                                                                   | Check the key's permissions and model access with your administrator, or use `k` for another key.                                       |
-| `▲ Budget or entitlement blocked (402)`                             | Actualyze did not allow the model list request. The key cannot read a balance or reset date.                                             | `y` copies the Budgets link; that page may need an admin role.                                                                          |
-| `▲ Catalog rate limited (429)`                                      | The model list is rate limited. This is a catalog limit, not an inference quota. The footer shows the wait: `retry (42 s) r`.            | Retry with `r` once the wait ends; otherwise the plugin checks again on its next scheduled refresh, or when settings or the key change. |
-| `▲ Could not reach the endpoint`                                    | The connection failed. The header shows the endpoint.                                                                                    | Check the network, VPN, proxy, and `providers.actualyze.settings.baseURL`, then retry with `r`.                                         |
-| `▲ No request sent`                                                 | The base URL has a `${NAME}` placeholder without a usable value. The card names the variable.                                            | Set the variable in the environment OpenCode starts from and restart OpenCode, or change `settings.baseURL`.                            |
-| `▲ Endpoint did not answer in time`                                 | The model list request timed out.                                                                                                        | Check the network or the endpoint, then retry with `r`.                                                                                 |
-| `▲ Actualyze server error (503)`                                    | Actualyze failed to list its models.                                                                                                     | Retry with `r`.                                                                                                                         |
-| `▲ No model list at this endpoint (404)`                            | The base URL points at the wrong path.                                                                                                   | Make `settings.baseURL` end in `/openai/v1`.                                                                                            |
-| `▲ Unexpected answer (…)`                                           | Another HTTP status, or an answer that is not a model list.                                                                              | Check `settings.baseURL`.                                                                                                               |
-| `▲ Discovery was interrupted` or `▲ Discovery failed`               | The check did not finish.                                                                                                                | It runs again on the next refresh; `r` retries now.                                                                                     |
-| `▲ Discovery status unavailable`                                    | The plugin's server half did not answer, so only the connection OpenCode reports is known.                                               | `k` and `c` still work; `r` reads the catalog again.                                                                                    |
-| `○ Not managed by Model Scout`                                      | Another plugin or a models.dev catalog defines the `actualyze` provider, so the plugin does not discover it.                             | Add `"probe": "actualyze"` to `providers.actualyze.settings` to opt in.                                                                 |
-| `▲ Waiting for OpenCode to finish loading`                          | OpenCode restarted this plugin and did not report that loading finished, so the plugin sends no requests. Stored models keep working.    | Restart OpenCode to refresh models.                                                                                                     |
+| Status line                                                         | What it means                                                                                                                                         | What to do                                                                                                                                         |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `○ Loading…`                                                        | `/actualyze` is reading OpenCode's model lists and the plugin's catalog.                                                                              | Wait.                                                                                                                                              |
+| `▲ OpenCode's model lists did not load`                             | OpenCode did not answer with its provider and model lists. The error is shown below the status line.                                                  | `r` reads them again.                                                                                                                              |
+| `○ Not connected`                                                   | OpenCode has no Actualyze key.                                                                                                                        | Create a key in the app, then press `k` and paste it. The card lists the steps, or names `ACTUALYZE_OPENAI_BASE_URL` when that needs fixing first. |
+| `○ Saving key…`                                                     | You submitted a key and OpenCode has not confirmed it yet.                                                                                            | Wait. Closing the dialog does not undo a completed save.                                                                                           |
+| `▲ Save not confirmed`                                              | Saving failed or took longer than 15 seconds. OpenCode may have stored the key anyway.                                                                | Check with `c` before trying again with `k`.                                                                                                       |
+| `○ Checking the current connection…`                                | The key is saved and the plugin has no result for it yet. After 20 seconds the line reads "Still checking the current connection…".                   | Wait. No inference request is sent.                                                                                                                |
+| `○ Checking the connection…`                                        | A key is connected and the plugin is still resolving it.                                                                                              | Wait.                                                                                                                                              |
+| `○ Loading models…`                                                 | The first model list for this key is on its way.                                                                                                      | Wait.                                                                                                                                              |
+| `● Catalog accessible · key "Work" · 11 models · checked 2 min ago` | The model list answered. The count is chat models, as in `/modelscout`; the filter row reports hidden embeddings.                                     | Browse them; `enter` on a model opens the model picker with it highlighted.                                                                        |
+| `▲ No models for this key`                                          | The catalog answered with an empty list: the key works, but its team has no model access yet.                                                         | Ask a workspace admin. `y` copies the Catalog link.                                                                                                |
+| `▲ Key rejected (401)`                                              | Actualyze answers this way for a revoked or expired key, a key without the inference scope, or a key from another Actualyze environment.              | `k` for another key, `y` to copy the API Keys link, `c` for connections.                                                                           |
+| `▲ Access denied (403)`                                             | Actualyze refused the model list request for this key.                                                                                                | Check the key's permissions and model access with your administrator, or use `k` for another key.                                                  |
+| `▲ Budget or entitlement blocked (402)`                             | Actualyze did not allow the model list request. The key cannot read a balance or reset date.                                                          | `y` copies the Budgets link; that page may need an admin role.                                                                                     |
+| `▲ Catalog rate limited (429)`                                      | The model list is rate limited. This is a catalog limit, not an inference quota. The footer shows the wait: `retry (42 s) r`.                         | Retry with `r` once the wait ends; otherwise the plugin checks again on its next scheduled refresh, or when settings or the key change.            |
+| `▲ Could not reach the endpoint`                                    | The connection failed. The header shows the endpoint.                                                                                                 | Check the network, VPN, proxy, and `providers.actualyze.settings.baseURL`, then retry with `r`.                                                    |
+| `▲ No request sent`                                                 | The base URL has a `${NAME}` placeholder without a usable value, or `ACTUALYZE_OPENAI_BASE_URL` holds no usable address. The card names the variable. | Set the variable in the environment OpenCode starts from and restart OpenCode, or change `settings.baseURL`.                                       |
+| `▲ Endpoint did not answer in time`                                 | The model list request timed out.                                                                                                                     | Check the network or the endpoint, then retry with `r`.                                                                                            |
+| `▲ Actualyze server error (503)`                                    | Actualyze failed to list its models.                                                                                                                  | Retry with `r`.                                                                                                                                    |
+| `▲ No model list at this endpoint (404)`                            | The base URL points at the wrong path.                                                                                                                | Make `settings.baseURL` end in `/openai/v1`.                                                                                                       |
+| `▲ Unexpected answer (…)`                                           | Another HTTP status, or an answer that is not a model list.                                                                                           | Check `settings.baseURL`.                                                                                                                          |
+| `▲ Discovery was interrupted` or `▲ Discovery failed`               | The check did not finish.                                                                                                                             | It runs again on the next refresh; `r` retries now.                                                                                                |
+| `▲ Discovery status unavailable`                                    | The plugin's server half did not answer, so only the connection OpenCode reports is known.                                                            | `k` and `c` still work; `r` reads the catalog again.                                                                                               |
+| `○ Not managed by Model Scout`                                      | Another plugin or a models.dev catalog defines the `actualyze` provider, so the plugin does not discover it.                                          | Add `"probe": "actualyze"` to `providers.actualyze.settings` to opt in.                                                                            |
+| `▲ Waiting for OpenCode to finish loading`                          | OpenCode restarted this plugin and did not report that loading finished, so the plugin sends no requests. Stored models keep working.                 | Restart OpenCode to refresh models.                                                                                                                |
 
 The glyph carries the state's color; the words stay in the theme's text
 color. When the line is too narrow, the age goes first and then the key
@@ -516,8 +533,8 @@ When OpenCode restarts plugins in a project that is already open:
   package install finishes. Then a key change, the periodic refresh, or a
   refresh you start can run discovery while they load, read the provider
   list before your config is applied again, and send a key to the base URL
-  the plugin starts from (`ACTUALYZE_OPENAI_BASE_URL`, or production)
-  rather than the one in your config.
+  the plugin starts from (`ACTUALYZE_OPENAI_BASE_URL`, or production when it
+  is unset) rather than the one in your config.
 
 ### Configuration
 
@@ -1134,6 +1151,13 @@ relative `{file:}` path resolves against the directory of the config file.
   connected and whether the catalog answered for it, and `k` connects one.
   `/connect` with **Actualyze**, or `ACTUALYZE_API_KEY` on the background
   service followed by a restart, work too.
+- **`ACTUALYZE_OPENAI_BASE_URL is not a usable address`.** The variable is set,
+  but not to a full http or https URL. With a key connected, or with a
+  `providers.actualyze` entry in your config, this is the variable of
+  OpenCode's server, and the built-in provider has no address. Otherwise it is
+  the variable of your terminal, and `k` is off until you fix it, because a
+  background service without the variable would send the key to production.
+  See [Another Actualyze environment](#another-actualyze-environment).
 - **Copy does nothing.** `y` sends text through OSC 52, which some terminals
   ignore or keep turned off; inside tmux it needs `set-clipboard on`. Select
   the text on screen instead, or turn on clipboard access in the terminal.

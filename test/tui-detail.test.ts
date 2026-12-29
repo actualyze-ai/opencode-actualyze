@@ -10,7 +10,7 @@ import {
   type ProviderFailureKind,
   type ScalarEvidence,
 } from "../src/catalog-evidence";
-import { PROBE_KEYS } from "../src/constants";
+import { PROBE_KEYS, UNUSABLE_BASE_URL } from "../src/constants";
 import { toProbeKey } from "../src/probes/index";
 import {
   capabilityCell,
@@ -31,7 +31,11 @@ import {
   type Line,
 } from "../src/tui-detail";
 import { textWidth } from "../src/tui-list";
-import type { ModelRow, ProviderGroup } from "../src/tui-models";
+import {
+  collectModelGroups,
+  type ModelRow,
+  type ProviderGroup,
+} from "../src/tui-models";
 
 const NOW = Date.parse("2026-10-11T08:10:00.000Z");
 const AT = "2026-10-11T08:00:00.000Z";
@@ -371,6 +375,31 @@ describe("a provider whose address has no origin", () => {
     const row = "Endpoint       GW_HOST is not set";
     expect(text(modelEvidenceLines(incomplete, model(), 72))).toContain(row);
     expect(text(providerEvidenceLines(incomplete, failed, 72))).toContain(row);
+  });
+
+  it("blames ACTUALYZE_OPENAI_BASE_URL, not settings.baseURL, for the built-in provider's unusable address", () => {
+    const [builtIn] = collectModelGroups({
+      providers: [
+        {
+          id: "actualyze",
+          name: "Actualyze",
+          package: "@opencode/ai/providers/openai-compatible",
+          settings: { baseURL: UNUSABLE_BASE_URL, probe: "actualyze" },
+        },
+      ],
+      models: [],
+    });
+    const details = flat(
+      providerDetailLines(builtIn, { ...failed, id: "actualyze" }, context),
+    );
+    const summary = "ACTUALYZE_OPENAI_BASE_URL is not a usable address";
+    expect(details).toContain(`actualyze · ${summary}`);
+    expect(details).toContain(`No request sent: ${summary}`);
+    expect(details).toMatch(
+      /environment of OpenCode's server, set ACTUALYZE_OPENAI_BASE_URL to a full address/,
+    );
+    expect(details).toMatch(/unset it to use app\.actualyze\.ai/);
+    expect(details).not.toMatch(/settings\.baseURL|\$\{|VPN/);
   });
 });
 

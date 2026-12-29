@@ -8,6 +8,7 @@ import {
   sanitizeEndpointOrigin,
   type CatalogProviderRecord,
 } from "./catalog-evidence";
+import { ACTUALYZE_BASE_URL_ENV, UNUSABLE_BASE_URL } from "./constants";
 
 const PLACEHOLDER = /\$\{([^}]+)\}/g;
 
@@ -62,6 +63,8 @@ export interface AddressPlaceholders {
   readonly expanded: boolean;
   /** `settings.region` is set, which can keep `${AWS_REGION}`. */
   readonly region: boolean;
+  /** The base URL is `UNUSABLE_BASE_URL`. */
+  readonly unusableVariable: boolean;
 }
 
 function namesIn(text: string): string[] {
@@ -90,6 +93,7 @@ export function addressPlaceholders(
     fixedOrigin: fixed?.includes("${") ? undefined : fixed,
     expanded: expandsPlaceholders(provider),
     region: typeof provider.settings?.region === "string",
+    unusableVariable: baseURL === UNUSABLE_BASE_URL,
   };
 }
 
@@ -103,9 +107,39 @@ export interface AddressIssue {
   readonly kind: "blocking" | "possible" | "unknown";
   /** A short phrase without a period, such as "GW_HOST is not set". */
   readonly summary: string;
-  /** What to do, in one or two sentences. */
+  /** What to do, in a few sentences. */
   readonly advice: string;
+  /**
+   * `ACTUALYZE_OPENAI_BASE_URL` is at fault, not `settings.baseURL`: the
+   * `server`'s, as the listed provider shows, or this `terminal`'s, which
+   * says nothing about what the server does.
+   */
+  readonly unusableVariable?: "server" | "terminal";
 }
+
+const UNUSABLE_SUMMARY = `${ACTUALYZE_BASE_URL_ENV} is not a usable address`;
+const USABLE_VALUE =
+  "a full address without placeholders, such as https://actualyze.example.com/openai/v1, or unset it to use app.actualyze.ai";
+
+/** Never repeats the variable's value, which can hold a login. */
+const UNUSABLE_ON_SERVER: AddressIssue = {
+  kind: "blocking",
+  summary: UNUSABLE_SUMMARY,
+  advice: `The actualyze provider has no address until this is fixed. In the environment of OpenCode's server, set ${ACTUALYZE_BASE_URL_ENV} to ${USABLE_VALUE}. Then restart OpenCode, or its background service if you use that.`,
+  unusableVariable: "server",
+};
+
+/**
+ * The same for the terminal's own variable, read while OpenCode hides the
+ * provider. A background service has another environment, so this promises
+ * nothing about where a key goes.
+ */
+export const UNUSABLE_IN_TERMINAL: AddressIssue = {
+  kind: "blocking",
+  summary: UNUSABLE_SUMMARY,
+  advice: `In this terminal, set ${ACTUALYZE_BASE_URL_ENV} to ${USABLE_VALUE}. Then restart OpenCode before you connect a key. A background service does not see this terminal's variables, so it can send a key to another address, app.actualyze.ai included.`,
+  unusableVariable: "terminal",
+};
 
 export interface ShownAddress {
   /** Undefined unless it is an origin without a placeholder. */
@@ -147,6 +181,8 @@ export function shownAddress(
   placeholders: AddressPlaceholders,
   reported: CatalogProviderRecord["endpointOrigin"] | undefined,
 ): ShownAddress {
+  if (placeholders.unusableVariable)
+    return { origin: undefined, issue: UNUSABLE_ON_SERVER };
   const { origin: names, rest, fixedOrigin } = placeholders;
   const value = reported?.state === "known" ? reported.value : undefined;
   const origin = value?.includes("${") ? undefined : (value ?? fixedOrigin);
