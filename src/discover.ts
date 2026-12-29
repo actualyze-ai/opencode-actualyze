@@ -70,7 +70,7 @@ export type ReasoningEffort =
 /** A provider to discover, with its credential already resolved. */
 export interface DiscoveryTarget {
   readonly providerID: string;
-  /** `settings.baseURL` as configured. */
+  /** `settings.baseURL` with its placeholders expanded where possible. */
   readonly baseURL: string;
   readonly apiKey?: string;
   readonly headers?: Readonly<Record<string, string>>;
@@ -350,6 +350,13 @@ export async function discoverProvider(
   target: DiscoveryTarget,
   signal?: AbortSignal,
 ): Promise<DiscoveryResult> {
+  // OpenCode refuses a model whose address keeps an unset `${NAME}`.
+  if (/\$\{[^}]+\}/.test(target.baseURL))
+    return {
+      ok: false,
+      failure: "unreachable",
+      modelListAttempt: "unreachable",
+    };
   try {
     const baseURL = normalizeBaseURL(target.baseURL);
     const headers = buildHeaders(target.apiKey, target.headers);

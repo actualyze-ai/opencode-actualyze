@@ -694,6 +694,142 @@ describe("a hidden provider with ACTUALYZE_OPENAI_BASE_URL set", () => {
   });
 });
 
+describe("the endpoint shown for a listed provider", () => {
+  const SECURITY = "/account/settings?tab=security";
+  /** The no-key card, whose `y` copies a link, for a provider at `baseURL`. */
+  const listedAt = (
+    baseURL: string,
+    endpointOrigin?: CatalogProviderRecord["endpointOrigin"],
+  ): State => ({
+    ...NO_KEY,
+    hostProviders: [{ ...actualyzeProvider, settings: { baseURL } }],
+    catalog: payload(
+      endpointOrigin &&
+        record({
+          endpointOrigin,
+          credentialSource: "none",
+          lastGoodAt: null,
+          models: [],
+        }),
+    ),
+  });
+  const known = (origin: string) =>
+    knownScalar(origin, "pre-existing", "configured");
+  const header = (h: Harness) => line(h.root(), "modelscout-header");
+
+  it("is the catalog record's origin when settings.baseURL has a placeholder", async () => {
+    const h = harness(
+      listedAt("https://${GW_HOST}/openai/v1", known("https://gw.example")),
+    );
+    await openedAt(h, /Connect an Actualyze API key/);
+    await vi.waitFor(() =>
+      expect(header(h)).toMatch(/custom endpoint\s+gw\.example$/),
+    );
+    h.press("y");
+    expect(h.copied).toHaveBeenLastCalledWith(`https://gw.example${SECURITY}`);
+    h.press("l");
+    await vi.waitFor(() =>
+      expect(pane(h.root())).toMatch(/Actualyze app links/),
+    );
+    h.press("y");
+    expect(h.copied).toHaveBeenCalledTimes(2);
+    expect(h.copied).toHaveBeenLastCalledWith(
+      expect.stringMatching(/^https:\/\/gw\.example\//),
+    );
+  });
+
+  it.each([
+    ["no record exists", undefined],
+    ["the record's origin is unknown", unknownScalar<string>()],
+  ])(
+    "comes from settings.baseURL while %s, then from the record",
+    async (_label, origin) => {
+      const h = harness(listedAt("${GW_ORIGIN}/openai/v1", origin));
+      await openedAt(h, /Connect an Actualyze API key/);
+      await vi.waitFor(() =>
+        expect(header(h)).toMatch(/settings\.baseURL is not a URL/),
+      );
+      h.press("y");
+      expect(h.copied).not.toHaveBeenCalled();
+
+      h.setState(
+        listedAt("${GW_ORIGIN}/openai/v1", known("https://gw.example")),
+      );
+      h.emitRpc("updated");
+      await vi.waitFor(() =>
+        expect(header(h)).toMatch(/custom endpoint\s+gw\.example$/),
+      );
+      h.press("y");
+      expect(h.copied).toHaveBeenLastCalledWith(
+        `https://gw.example${SECURITY}`,
+      );
+    },
+  );
+
+  it.each([
+    [
+      "the record's origin is production's",
+      "${GW_ORIGIN}/openai/v1",
+      known("https://app.actualyze.ai"),
+      "app.actualyze.ai",
+    ],
+    [
+      "only the path has one and no record exists",
+      "https://gw.example/${TENANT}/v1",
+      undefined,
+      "gw.example",
+    ],
+  ])(
+    "is custom and linked with a placeholder when %s",
+    async (_label, baseURL, origin, host) => {
+      const h = harness(listedAt(baseURL, origin));
+      await openedAt(h, /Connect an Actualyze API key/);
+      await vi.waitFor(() =>
+        expect(header(h).replace(/\s+/g, " ")).toContain(
+          `custom endpoint ${host}`,
+        ),
+      );
+      h.press("y");
+      expect(h.copied).toHaveBeenLastCalledWith(`https://${host}${SECURITY}`);
+    },
+  );
+
+  it.each([
+    [
+      "the record's origin still holds a placeholder",
+      known("https://${gw_host}"),
+    ],
+    ["the host holds a placeholder and no record exists", undefined],
+  ])("has no origin and no links while %s", async (_label, origin) => {
+    const h = harness(listedAt("https://${GW_HOST}/openai/v1", origin));
+    await openedAt(h, /Connect an Actualyze API key/);
+    await vi.waitFor(() =>
+      expect(header(h)).toMatch(/settings\.baseURL is not a URL/),
+    );
+    h.press("y");
+    h.press("l");
+    await vi.waitFor(() => expect(pane(h.root())).toMatch(/No app links/));
+    h.press("y");
+    expect(h.copied).not.toHaveBeenCalled();
+  });
+
+  it("is the origin of settings.baseURL without a placeholder, whatever the record says", async () => {
+    const h = harness(
+      listedAt(
+        "https://app.actualyze.ai/openai/v1",
+        known("https://gw.example"),
+      ),
+    );
+    await openedAt(h, /Connect an Actualyze API key/);
+    await vi.waitFor(() => expect(header(h)).toMatch(/app\.actualyze\.ai$/));
+    expect(header(h)).not.toMatch(/custom endpoint/);
+    h.press("y");
+    expect(h.copied).toHaveBeenLastCalledWith(
+      `https://app.actualyze.ai${SECURITY}`,
+    );
+  });
+});
+
 describe("a base URL that is not http(s)", () => {
   it("offers no links and never falls back to production", async () => {
     const h = harness({

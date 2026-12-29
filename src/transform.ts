@@ -62,7 +62,7 @@ export interface EligibleTarget {
   readonly providerID: string;
   readonly integrationID: string;
   readonly package: string;
-  /** `settings.baseURL` as configured. */
+  /** `settings.baseURL` with its `${NAME}` placeholders expanded. */
   readonly baseURL: string;
   /** `settings.probe` as configured. */
   readonly probe?: string;
@@ -87,6 +87,25 @@ function stringHeaders(
 }
 
 /**
+ * `baseURL` with each `${NAME}` replaced from the environment, as OpenCode
+ * does when it resolves a model (`prepareProviderURL`). A placeholder whose
+ * variable is unset stays, and `discoverProvider` sends nothing for it.
+ * `${AWS_REGION}` also stays when `settings.region` names another region,
+ * because only newer releases prefer that setting.
+ */
+export function expandBaseURL(
+  baseURL: string,
+  region: unknown,
+  env: Readonly<Record<string, string | undefined>>,
+): string {
+  return baseURL.replace(/\$\{([^}]+)\}/g, (placeholder, name: string) =>
+    name === "AWS_REGION" && typeof region === "string" && region !== env[name]
+      ? placeholder
+      : (env[name] ?? placeholder),
+  );
+}
+
+/**
  * A provider is a discovery target when it has `settings.baseURL` and
  * either opts in with `settings.probe`, or is auto-eligible: absent from the
  * recorded pre-config provider set, no `canonical`, and the
@@ -97,11 +116,20 @@ function stringHeaders(
 export function eligibleTarget(
   provider: ProviderLike,
   recorded: ReadonlySet<string> | undefined,
+  env: Readonly<Record<string, string | undefined>> = process.env,
 ): EligibleTarget | undefined {
   if (NEVER_PROBED_PROVIDER_IDS.has(provider.id)) return undefined;
   const settings = provider.settings;
-  const baseURL = nonEmptyString(settings?.baseURL);
-  if (!baseURL) return undefined;
+  const configured = nonEmptyString(settings?.baseURL);
+  if (!configured) return undefined;
+  const integrationID = provider.integrationID ?? provider.id;
+  // A provider the OpenCode Console supplies belongs to another integration,
+  // and one with a `canonical` can inherit its address. Console config cannot
+  // read variables with `{env:NAME}`, so it must not make discovery send one.
+  const baseURL =
+    integrationID === provider.id && provider.canonical === undefined
+      ? expandBaseURL(configured, settings?.region, env)
+      : configured;
   const probe = nonEmptyString(settings?.probe);
   if (
     !probe &&
@@ -115,7 +143,7 @@ export function eligibleTarget(
   const headers = stringHeaders(provider.headers);
   return {
     providerID: provider.id,
-    integrationID: provider.integrationID ?? provider.id,
+    integrationID,
     package: provider.package,
     baseURL,
     ...(probe ? { probe } : {}),
