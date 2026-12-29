@@ -12,6 +12,7 @@ import {
   modelDetailLines,
   modelEvidenceLines,
   modelSummaryLine,
+  endpointText,
   needsAttention,
   paragraph,
   wrapText,
@@ -2140,6 +2141,7 @@ export function buildBrowserView(
   function paintSummary(): void {
     if (layout.wide || screen() !== "list") return;
     const row = selectedRow();
+    const address = row && endpointText(row.group);
     paintLine(
       summaryLine,
       row?.model
@@ -2148,9 +2150,7 @@ export function buildBrowserView(
           ? [
               { text: row.group.provider, role: "base" },
               {
-                text: row.group.endpoint
-                  ? ` · ${displayOrigin(row.group.endpoint)}`
-                  : "",
+                text: address ? ` · ${displayOrigin(address)}` : "",
                 role: "muted",
               },
             ]

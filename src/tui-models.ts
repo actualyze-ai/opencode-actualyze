@@ -1,4 +1,10 @@
 import {
+  addressPlaceholders,
+  shownAddress,
+  type AddressIssue,
+  type ShownAddress,
+} from "./base-url";
+import {
   INPUT_MODALITIES,
   knownScalar,
   sanitizeEndpointOrigin,
@@ -64,6 +70,7 @@ export interface HostProvider {
   readonly name: string;
   readonly package: string;
   readonly canonical?: string;
+  readonly integrationID?: string;
   readonly settings?: Readonly<Record<string, unknown>>;
 }
 
@@ -171,8 +178,13 @@ export interface CoreMetadataCoverage {
 export interface ProviderGroup {
   id: string;
   provider: string;
-  /** Sanitized endpoint origin; never contains credentials, paths, or queries. */
+  /**
+   * Sanitized endpoint origin; never contains credentials, paths, queries,
+   * or a `${NAME}` placeholder.
+   */
   endpoint?: string;
+  /** What is, or may be, missing from an address with placeholders. */
+  addressIssue?: AddressIssue;
   /** ISO time of the served inventory; null before the first success. */
   lastGoodAt?: string | null;
   /** The latest discovery attempt's failure, or null when it succeeded. */
@@ -698,6 +710,26 @@ function providerRows(
 }
 
 /**
+ * The origin to show for a provider, and what is missing from its address.
+ * Only the server half can expand a placeholder, so an address with one
+ * takes its origin from the evidence.
+ */
+function groupAddress(
+  hostProvider: HostProvider | undefined,
+  evidence: CatalogProviderRecord | undefined,
+): ShownAddress {
+  const placeholders = addressPlaceholders(hostProvider);
+  if (placeholders) return shownAddress(placeholders, evidence?.endpointOrigin);
+  const origin =
+    sanitizeEndpointOrigin(hostProvider?.settings?.baseURL) ??
+    evidenceString(evidence?.endpointOrigin);
+  return {
+    origin: origin?.includes("${") ? undefined : origin,
+    issue: undefined,
+  };
+}
+
+/**
  * The server has not resolved its targets yet, so the absence of a provider
  * from the payload says nothing about it.
  */
@@ -734,6 +766,7 @@ export function collectModelGroups(
     evidence: CatalogProviderRecord | undefined,
   ): void => {
     seen.add(id);
+    const address = groupAddress(hostProvider, evidence);
     const warnings: string[] = [];
     if (!catalog)
       warnings.push("evidence unavailable; showing host state only");
@@ -742,9 +775,8 @@ export function collectModelGroups(
     groups.push({
       id,
       provider: readString(hostProvider?.name) ?? id,
-      endpoint:
-        sanitizeEndpointOrigin(hostProvider?.settings?.baseURL) ??
-        evidenceString(evidence?.endpointOrigin),
+      endpoint: address.origin,
+      ...(address.issue ? { addressIssue: address.issue } : {}),
       lastGoodAt: evidence?.lastGoodAt,
       failure: evidence?.failure,
       modelListAttempt: evidence?.modelListAttempt,

@@ -1,3 +1,4 @@
+import type { AddressIssue } from "./base-url";
 import type {
   CapabilityEvidence,
   CatalogProviderRecord,
@@ -263,11 +264,20 @@ export function needsAttention(
   );
 }
 
+/**
+ * Where a provider points: its origin, or without one what its address
+ * lacks, such as "GW_HOST is not set".
+ */
+export function endpointText(group: ProviderGroup): string | undefined {
+  return group.endpoint ?? group.addressIssue?.summary;
+}
+
 /** Headline and advice for a failed discovery, for provider details. */
 export function failureSentences(
   failure: ProviderFailure,
   origin: string | undefined,
   retryInSeconds: number | undefined,
+  issue?: AddressIssue,
 ): { headline: string; advice: string; role: ForegroundRole } {
   const host = origin ?? "the endpoint";
   const status = failure.httpStatus;
@@ -321,10 +331,15 @@ export function failureSentences(
         role: "warn",
       };
     case "unreachable":
+      if (issue?.kind === "blocking")
+        return {
+          headline: `No request sent: ${issue.summary}`,
+          advice: issue.advice,
+          role: "warn",
+        };
       return {
         headline: `Can't reach ${host}`,
-        advice:
-          "Check the network, VPN, or proxy and settings.baseURL, then press r.",
+        advice: `Check the network, VPN, or proxy and settings.baseURL, then press r.${issue?.advice ? ` ${issue.advice}` : ""}`,
         role: "warn",
       };
     case "timeout":
@@ -589,7 +604,8 @@ export function modelDetailLines(
   }
   lines.push([]);
 
-  const endpoint = group.endpoint ? displayEndpoint(group.endpoint) : undefined;
+  const address = endpointText(group);
+  const endpoint = address ? displayEndpoint(address) : undefined;
   const provider = endpoint
     ? `${group.provider} · ${endpoint}`
     : group.provider;
@@ -733,10 +749,11 @@ export function providerDetailLines(
 ): Line[] {
   const { width, now } = context;
   const lines: Line[] = [];
+  const address = endpointText(group);
   lines.push(...paragraph(group.provider, width, "base"));
   lines.push(
     ...paragraph(
-      group.endpoint ? `${group.id} · ${group.endpoint}` : group.id,
+      address ? `${group.id} · ${address}` : group.id,
       width,
       "muted",
     ),
@@ -788,6 +805,7 @@ export function providerDetailLines(
       record.failure,
       group.endpoint,
       context.retryInSeconds,
+      group.addressIssue,
     );
     lines.push(
       ...paragraph(
@@ -1043,7 +1061,8 @@ export function modelEvidenceLines(
         width,
       ),
     );
-  if (group.endpoint) lines.push(...labeled("Endpoint", group.endpoint, width));
+  const address = endpointText(group);
+  if (address) lines.push(...labeled("Endpoint", address, width));
   const conflicts = model.warnings ?? [];
   if (conflicts.length === 0)
     lines.push(...labeled("Conflicts", "none", width, "muted"));
@@ -1086,7 +1105,7 @@ export function providerEvidenceLines(
     "Probe",
     `${group.configuredProbe ?? "auto"} → ${group.resolvedProbe ?? "unresolved"}`,
   );
-  row("Endpoint", group.endpoint);
+  row("Endpoint", endpointText(group));
   row("Key", credentialWords(record.credentialSource));
   row("Last good", record.lastGoodAt);
   row("Last attempt", record.lastAttemptAt);

@@ -208,6 +208,7 @@ refused on every chat request.
 | `▲ Budget or entitlement blocked (402)`                             | Actualyze did not allow the model list request. The key cannot read a balance or reset date.                                             | `y` copies the Budgets link; that page may need an admin role.                                                                          |
 | `▲ Catalog rate limited (429)`                                      | The model list is rate limited. This is a catalog limit, not an inference quota. The footer shows the wait: `retry (42 s) r`.            | Retry with `r` once the wait ends; otherwise the plugin checks again on its next scheduled refresh, or when settings or the key change. |
 | `▲ Could not reach the endpoint`                                    | The connection failed. The header shows the endpoint.                                                                                    | Check the network, VPN, proxy, and `providers.actualyze.settings.baseURL`, then retry with `r`.                                         |
+| `▲ No request sent`                                                 | The base URL has a `${NAME}` placeholder without a usable value. The card names the variable.                                            | Set the variable in the environment OpenCode starts from and restart OpenCode, or change `settings.baseURL`.                            |
 | `▲ Endpoint did not answer in time`                                 | The model list request timed out.                                                                                                        | Check the network or the endpoint, then retry with `r`.                                                                                 |
 | `▲ Actualyze server error (503)`                                    | Actualyze failed to list its models.                                                                                                     | Retry with `r`.                                                                                                                         |
 | `▲ No model list at this endpoint (404)`                            | The base URL points at the wrong path.                                                                                                   | Make `settings.baseURL` end in `/openai/v1`.                                                                                            |
@@ -306,7 +307,10 @@ returns. After a failure the matching link is selected first: API Keys for
 401 and 403, Budgets for 402, and Troubleshooting for the rest. Budgets may
 need an admin role in Actualyze. The plugin cannot open a web browser, so
 copy the link and paste it into one. When `settings.baseURL` is not an http
-or https URL, there are no links, and the header says so.
+or https URL, there are no links, and the header says so. When its host or
+its whole origin is a `${NAME}` placeholder that OpenCode's environment does
+not fill in, the header names the variable, for example
+`GATEWAY_HOST is not set`.
 
 ## Other OpenAI-Compatible Servers
 
@@ -906,7 +910,9 @@ status and retry time.
 | `OpenCode default` | OpenCode's default value, not an observation            |
 | `OpenCode`         | OpenCode's model list, for a provider without discovery |
 
-Endpoint origins never include credentials, paths, or query strings.
+Endpoint origins never include credentials, paths, or query strings. An
+address with a `${NAME}` placeholder shows the origin it has in OpenCode's
+environment, or the variable that is missing.
 
 ### Choosing a model
 

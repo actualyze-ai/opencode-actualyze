@@ -1,5 +1,10 @@
 import type { Plugin } from "@opencode/plugin/tui";
 import type { KeyEvent } from "@opentui/core";
+import {
+  addressPlaceholders,
+  type AddressIssue,
+  type AddressPlaceholders,
+} from "./base-url";
 import type {
   CatalogProviderRecord,
   ProviderFailure,
@@ -32,6 +37,7 @@ import {
   LINK_URL_INDENT,
   linkLabel,
   linkLayout,
+  placeholderEndpoint,
   reducePending,
   RESULT_ROWS,
   retrySentence,
@@ -105,10 +111,10 @@ const KEY_VISIBLE =
 interface ProviderFacts {
   readonly endpoint: ActualyzeEndpoint;
   /**
-   * `settings.baseURL` has a `${NAME}` placeholder, which only the server
+   * The `${NAME}` placeholders in `settings.baseURL`, which only the server
    * half can expand, because its environment can differ from this one.
    */
-  readonly placeholder: boolean;
+  readonly placeholders: AddressPlaceholders | undefined;
 }
 
 /** What the dialog reads from OpenCode's integration and provider stores. */
@@ -380,8 +386,9 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 
 /**
  * Read the provider to show and its integration from OpenCode's stores.
- * Of each provider only `id`, `integrationID`, `settings.probe`, and
- * `settings.baseURL` are read; other settings can hold a plaintext key.
+ * Of each provider only `id`, `canonical`, `integrationID`,
+ * `settings.probe`, `settings.baseURL`, and whether `settings.region` is set
+ * are read; other settings can hold a plaintext key.
  */
 async function readFacts(context: Context, ref: LocationRef): Promise<Facts> {
   const stores = context.data.location;
@@ -402,9 +409,7 @@ async function readFacts(context: Context, ref: LocationRef): Promise<Facts> {
     provider: provider
       ? {
           endpoint: actualyzeEndpoint(provider.settings?.baseURL),
-          placeholder:
-            typeof provider.settings?.baseURL === "string" &&
-            provider.settings.baseURL.includes("${"),
+          placeholders: addressPlaceholders(provider),
         }
       : undefined,
     integration: integrationFacts(integration),
@@ -529,18 +534,13 @@ function shownEndpoint(session: Session): ActualyzeEndpoint | undefined {
   if (!session.facts) return undefined;
   const provider = session.facts.provider;
   if (!provider) return defaultEndpoint();
-  if (!provider.placeholder) return provider.endpoint;
-  const recorded = session.data
-    ? findRecord(session.data, session.providerID)?.endpointOrigin
-    : undefined;
-  const origin =
-    recorded?.state === "known" ? recorded.value : provider.endpoint.origin;
-  // The path is not known here, so the endpoint counts as custom even on
-  // production's origin. A placeholder left in the host is no origin.
-  return {
-    origin: origin?.includes("${") ? undefined : origin,
-    customEndpoint: true,
-  };
+  if (!provider.placeholders) return provider.endpoint;
+  return placeholderEndpoint(
+    provider.placeholders,
+    session.data
+      ? findRecord(session.data, session.providerID)?.endpointOrigin
+      : undefined,
+  );
 }
 
 function viewState(session: Session, data: BrowserData): ViewState {
@@ -607,6 +607,7 @@ function failureCopy(
   failure: ProviderFailure,
   wait: number | undefined,
   providerID: string,
+  issue: AddressIssue | undefined,
 ): FailureCopy {
   const status = failure.httpStatus;
   const retry = retrySentence(wait);
@@ -641,10 +642,17 @@ function failureCopy(
         role: "warn",
       };
     case "unreachable":
+      if (issue?.kind === "blocking")
+        return {
+          headline: "No request sent",
+          title: `The address is incomplete: ${issue.summary}`,
+          body: issue.advice.replaceAll("settings.baseURL", setting),
+          role: "warn",
+        };
       return {
         headline: "Could not reach the endpoint",
         title: "The connection failed",
-        body: `Check your network, VPN, or proxy, and ${setting}. ${retry}`,
+        body: `Check your network, VPN, or proxy, and ${setting}. ${retry}${issue?.advice ? ` ${issue.advice}` : ""}`,
         role: "warn",
       };
     case "timeout":
@@ -723,13 +731,27 @@ function keySourceNote(
 
 function headerSegments(view: ViewState, width: number): Segment[] {
   const right: Segment[] = [];
+  const brand = "● ACTUALYZE";
+  const badge = "custom endpoint";
   const endpoint = view.endpoint;
-  if (endpoint?.customEndpoint)
-    right.push(seg("custom endpoint", "info"), seg("  "));
+  const issue = endpoint?.origin ? undefined : endpoint?.issue;
+  const room = width - textWidth(brand) - 1;
+  // Long variable names push out the badge, then the names themselves.
+  const summary =
+    issue && textWidth(issue.summary) > room
+      ? "settings.baseURL is incomplete"
+      : issue?.summary;
+  if (
+    endpoint?.customEndpoint &&
+    (summary === undefined || textWidth(`${badge}  ${summary}`) <= room)
+  )
+    right.push(seg(badge, "info"), seg("  "));
   if (endpoint?.origin)
     right.push(seg(displayOrigin(endpoint.origin), "muted"));
+  else if (summary)
+    right.push(seg(summary, issue?.kind === "blocking" ? "warn" : "muted"));
   else if (endpoint) right.push(seg("settings.baseURL is not a URL", "warn"));
-  return justify([seg("● ACTUALYZE", "brand")], right, width);
+  return justify([seg(brand, "brand")], right, width);
 }
 
 function checkedAge(
@@ -866,6 +888,7 @@ function statusSegments(
         record.failure,
         refreshWaitSeconds(record, data, now),
         view.providerID,
+        view.endpoint?.issue,
       );
       return line("▲", copy.role, copy.headline, keyPart, agePart);
     }
@@ -1151,7 +1174,12 @@ function failureCard(
   linkable: boolean,
 ): BrowserFrameCard {
   const wait = refreshWaitSeconds(record, view.data, now);
-  const copy = failureCopy(failure, wait, view.providerID);
+  const copy = failureCopy(
+    failure,
+    wait,
+    view.providerID,
+    view.endpoint?.issue,
+  );
   const above = hasInventory(record);
   const writer = new CardWriter(copy.role, width);
   writer.title(copy.title);
@@ -1477,11 +1505,17 @@ function linksCard(
     { keys: "y", action: "copy the selected link" },
   ];
   if (!origin) {
+    const setting = baseURLSetting(view.providerID);
+    const issue = view.endpoint?.issue;
     lines.push(
       [],
       ...paragraph(
-        `No app links: ${baseURLSetting(view.providerID)} is not an http(s) URL.`,
-        "warn",
+        issue === undefined
+          ? `No app links: ${setting} is not an http(s) URL.`
+          : issue.kind === "unknown"
+            ? `No app links yet: Model Scout does not know the address of ${setting} (${issue.summary}).`
+            : `No app links: ${setting} has no complete address (${issue.summary}).`,
+        issue?.kind === "unknown" ? "muted" : "warn",
       ),
     );
     return {

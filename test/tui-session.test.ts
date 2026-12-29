@@ -2182,6 +2182,27 @@ describe("narrow layout keys", () => {
     h.press({ name: "backspace" });
     expect(visible(findNodeById(root, "modelscout-list"))).toBe(true);
   });
+
+  it("names the missing variable under the list for a header without an origin", async () => {
+    const h = harness({ terminalWidth: 80, terminalHeight: 24 });
+    h.setHostProviders([
+      hostProvider("orion", "Orion", { baseURL: "https://${GW_HOST}/v1" }),
+    ]);
+    h.catalog.mockResolvedValue(
+      payload([
+        providerRecord({
+          endpointOrigin: knownScalar(
+            "https://${gw_host}",
+            "pre-existing",
+            "configured",
+          ),
+        }),
+      ]),
+    );
+    const { root } = await h.ready();
+    h.press({ name: "home" });
+    expect(line(root, "modelscout-summary")).toBe("Orion · GW_HOST is not set");
+  });
 });
 
 describe("key list", () => {

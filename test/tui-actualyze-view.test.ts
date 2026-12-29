@@ -739,16 +739,19 @@ describe("the endpoint shown for a listed provider", () => {
   });
 
   it.each([
-    ["no record exists", undefined],
-    ["the record's origin is unknown", unknownScalar<string>()],
+    ["no record exists", undefined, "address uses GW_ORIGIN"],
+    [
+      "the record's origin is unknown",
+      unknownScalar<string>(),
+      "GW_ORIGIN is unset or not a URL",
+    ],
   ])(
-    "comes from settings.baseURL while %s, then from the record",
-    async (_label, origin) => {
+    "names the variable while %s, then comes from the record",
+    async (_label, origin, words) => {
       const h = harness(listedAt("${GW_ORIGIN}/openai/v1", origin));
       await openedAt(h, /Connect an Actualyze API key/);
-      await vi.waitFor(() =>
-        expect(header(h)).toMatch(/settings\.baseURL is not a URL/),
-      );
+      await vi.waitFor(() => expect(header(h)).toContain(words));
+      expect(header(h)).not.toContain("is not a URL");
       h.press("y");
       expect(h.copied).not.toHaveBeenCalled();
 
@@ -798,19 +801,94 @@ describe("the endpoint shown for a listed provider", () => {
     [
       "the record's origin still holds a placeholder",
       known("https://${gw_host}"),
+      "GW_HOST is not set",
+      "No app links: providers.actualyze.settings.baseURL has no complete address (GW_HOST is not set).",
     ],
-    ["the host holds a placeholder and no record exists", undefined],
-  ])("has no origin and no links while %s", async (_label, origin) => {
-    const h = harness(listedAt("https://${GW_HOST}/openai/v1", origin));
-    await openedAt(h, /Connect an Actualyze API key/);
-    await vi.waitFor(() =>
-      expect(header(h)).toMatch(/settings\.baseURL is not a URL/),
-    );
-    h.press("y");
-    h.press("l");
-    await vi.waitFor(() => expect(pane(h.root())).toMatch(/No app links/));
-    h.press("y");
-    expect(h.copied).not.toHaveBeenCalled();
+    [
+      "the host holds a placeholder and no record exists",
+      undefined,
+      "address uses GW_HOST",
+      "No app links yet: Model Scout does not know the address of providers.actualyze.settings.baseURL (address uses GW_HOST).",
+    ],
+  ])(
+    "has no origin and no links while %s",
+    async (_label, origin, words, reason) => {
+      const h = harness(listedAt("https://${GW_HOST}/openai/v1", origin));
+      await openedAt(h, /Connect an Actualyze API key/);
+      await vi.waitFor(() => expect(header(h)).toContain(words));
+      h.press("y");
+      h.press("l");
+      await vi.waitFor(() => expect(paneText(h.root())).toContain(reason));
+      h.press("y");
+      expect(h.copied).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [10, /^● ACTUALYZE +custom endpoint {2}A{10} and B{10} are not set$/],
+    [35, /^● ACTUALYZE +A{35} and B{35} are not set$/],
+    [60, /^● ACTUALYZE +custom endpoint {2}settings\.baseURL is incomplete$/],
+  ])(
+    "keeps the brand and fits the header for two names of %i columns",
+    async (columns, expected) => {
+      const names = ["A".repeat(columns), "B".repeat(columns)];
+      const baseURL = `https://${names.map((name) => `\${${name}}`).join(".")}/v1`;
+      const h = harness(listedAt(baseURL, known(baseURL.toLowerCase())));
+      await openedAt(h, /Connect an Actualyze API key/);
+      await vi.waitFor(() => expect(header(h)).toMatch(expected));
+    },
+  );
+
+  it("explains an unreachable failure with the unset variable instead of the network", async () => {
+    const h = harness({
+      ...READY,
+      hostProviders: [
+        {
+          ...actualyzeProvider,
+          settings: { baseURL: "https://${GW_HOST}/openai/v1" },
+        },
+      ],
+      hostModels: [],
+      catalog: payload(
+        record({
+          endpointOrigin: known("https://${gw_host}"),
+          lastGoodAt: null,
+          models: [],
+          failure: { kind: "unreachable", at: AT },
+        }),
+      ),
+    });
+    await openedAt(h, /The address is incomplete: GW_HOST is not set/);
+    expect(status(h)).toMatch(/^▲ No request sent/);
+    const card = paneText(h.root());
+    expect(card).toContain("Set GW_HOST in the environment");
+    expect(card).toContain("providers.actualyze.settings.baseURL");
+    expect(card).not.toMatch(/VPN/);
+  });
+
+  it("keeps the network advice for an unreachable failure and adds a path variable that may be unset", async () => {
+    const h = harness({
+      ...READY,
+      hostProviders: [
+        {
+          ...actualyzeProvider,
+          settings: { baseURL: "https://gw.example/${TENANT}/v1" },
+        },
+      ],
+      hostModels: [],
+      catalog: payload(
+        record({
+          endpointOrigin: known("https://gw.example"),
+          lastGoodAt: null,
+          models: [],
+          failure: { kind: "unreachable", at: AT },
+        }),
+      ),
+    });
+    await openedAt(h, /The connection failed/);
+    const card = paneText(h.root());
+    expect(card).toMatch(/VPN/);
+    expect(card).toContain("while TENANT is not set");
   });
 
   it("is the origin of settings.baseURL without a placeholder, whatever the record says", async () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { AddressIssue } from "../src/base-url";
 import {
   knownScalar,
   unknownCapability,
@@ -128,6 +129,17 @@ function failure(
 ): ProviderFailure {
   return { kind, at: AT, ...(httpStatus ? { httpStatus } : {}) };
 }
+
+const BLOCKING_ISSUE: AddressIssue = {
+  kind: "blocking",
+  summary: "GW_HOST is not set",
+  advice: "Set GW_HOST.",
+};
+const POSSIBLE_ISSUE: AddressIssue = {
+  kind: "possible",
+  summary: "TENANT may not be set",
+  advice: "Check TENANT too.",
+};
 
 /** Each line's text, joined, with trailing padding removed. */
 function text(lines: readonly Line[]): string[] {
@@ -287,6 +299,78 @@ describe("failureLabel and failureSentences", () => {
     expect(
       failureSentences(failure("http-error"), undefined, undefined).headline,
     ).toBe("Unexpected answer (HTTP)");
+  });
+
+  it("says no request was sent when a blocking address issue explains unreachable", () => {
+    expect(
+      failureSentences(
+        failure("unreachable"),
+        undefined,
+        undefined,
+        BLOCKING_ISSUE,
+      ),
+    ).toEqual({
+      headline: "No request sent: GW_HOST is not set",
+      advice: "Set GW_HOST.",
+      role: "warn",
+    });
+  });
+
+  it("adds a possible address issue to the usual unreachable advice", () => {
+    const usual = failureSentences(
+      failure("unreachable"),
+      "https://orion.test",
+      undefined,
+    );
+    expect(
+      failureSentences(
+        failure("unreachable"),
+        "https://orion.test",
+        undefined,
+        POSSIBLE_ISSUE,
+      ),
+    ).toEqual({ ...usual, advice: `${usual.advice} Check TENANT too.` });
+  });
+
+  it("ignores an address issue for every other failure kind", () => {
+    for (const [kind, status] of kinds) {
+      if (kind === "unreachable") continue;
+      const item = failure(kind, status);
+      expect(
+        failureSentences(item, undefined, undefined, BLOCKING_ISSUE),
+        kind,
+      ).toEqual(failureSentences(item, undefined, undefined));
+    }
+  });
+});
+
+describe("a provider whose address has no origin", () => {
+  const incomplete = group({
+    endpoint: undefined,
+    addressIssue: BLOCKING_ISSUE,
+  });
+  const failed = record({ failure: failure("unreachable"), lastGoodAt: null });
+  const context = { width: 72, now: NOW, serverAvailable: true };
+
+  it("names the missing variable in provider details and explains the failure with it", () => {
+    const lines = text(providerDetailLines(incomplete, failed, context));
+    expect(lines).toContain("orion · GW_HOST is not set");
+    expect(lines.join(" ")).toContain("No request sent: GW_HOST is not set");
+    expect(lines).toContain("Set GW_HOST.");
+  });
+
+  it("names the missing variable next to the provider in model details", () => {
+    expect(
+      flat(
+        modelDetailLines(incomplete, model(), { width: 49, current: false }),
+      ),
+    ).toContain("Orion · GW_HOST is not set");
+  });
+
+  it("names the missing variable as the endpoint in the evidence", () => {
+    const row = "Endpoint       GW_HOST is not set";
+    expect(text(modelEvidenceLines(incomplete, model(), 72))).toContain(row);
+    expect(text(providerEvidenceLines(incomplete, failed, 72))).toContain(row);
   });
 });
 

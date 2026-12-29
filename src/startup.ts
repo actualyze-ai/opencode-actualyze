@@ -38,6 +38,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { expandBaseURL } from "./base-url";
 import { isPlainRecord } from "./catalog-evidence";
 import {
   ACTUALYZE_ENV,
@@ -58,7 +59,7 @@ import {
   type Binding,
   type DiscoveryStore,
 } from "./store";
-import { expandBaseURL, type TransformState } from "./transform";
+import type { TransformState } from "./transform";
 
 /** One provider entry read from the configuration, with its key resolved. */
 export interface ConfiguredEntry {

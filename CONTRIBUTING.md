@@ -843,6 +843,7 @@ opencode-actualyze/
 │   ├── refresher.ts          # Triggers, sync, refresh interval, RPC catalog
 │   ├── store.ts              # Shared discovery store and fingerprints
 │   ├── actualyze.ts          # Built-in Actualyze provider and integration
+│   ├── base-url.ts           # ${NAME} placeholders in settings.baseURL: expansion, what the TUI says
 │   ├── transform.ts          # Provider transform, eligibility, model transform
 │   ├── discover.ts           # discoverProvider and toModelInfo
 │   ├── models-dev-index.ts   # models.dev matcher
