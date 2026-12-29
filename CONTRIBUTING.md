@@ -416,9 +416,11 @@ sequenceDiagram
   network I/O.
 - **`src/actualyze.ts`** defines the built-in Actualyze provider and its
   integration (a key method and the `ACTUALYZE_API_KEY` environment
-  variable). The provider's base URL is `ACTUALYZE_OPENAI_BASE_URL` when
-  that holds an http(s) URL, else the production endpoint; a configured
-  `settings.baseURL` replaces either. The integration ID is `actualyze`, the provider ID, because the
+  variable). The provider's base URL is the production endpoint while
+  `ACTUALYZE_OPENAI_BASE_URL` is unset or blank, else that variable's http(s)
+  URL. Any other value gives `UNUSABLE_BASE_URL`, which neither discovery nor
+  OpenCode's chat sends anything to. A configured `settings.baseURL` replaces
+  each of them. The integration ID is `actualyze`, the provider ID, because the
   host's config provider plugin registers an integration under the provider
   ID for every `providers.<id>` entry unless one exists, and
   `opencode auth login actualyze` resolves an integration by exact ID first;

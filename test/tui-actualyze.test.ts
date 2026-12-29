@@ -204,11 +204,11 @@ describe("endpoint", () => {
   });
 
   describe("while the provider is hidden", () => {
-    it("is the production endpoint without ACTUALYZE_OPENAI_BASE_URL or with an unusable one", () => {
+    it("is the production endpoint without ACTUALYZE_OPENAI_BASE_URL", () => {
       expect(defaultEndpoint({})).toEqual(BUILT_IN_ENDPOINT);
-      expect(
-        defaultEndpoint({ ACTUALYZE_OPENAI_BASE_URL: "not a url" }),
-      ).toEqual(BUILT_IN_ENDPOINT);
+      expect(defaultEndpoint({ ACTUALYZE_OPENAI_BASE_URL: " " })).toEqual(
+        BUILT_IN_ENDPOINT,
+      );
     });
 
     it("is the run's origin, flagged custom, when ACTUALYZE_OPENAI_BASE_URL names another endpoint", () => {
@@ -227,16 +227,24 @@ describe("endpoint", () => {
       ).toEqual(BUILT_IN_ENDPOINT);
     });
 
-    it("has no origin and names the variable when ACTUALYZE_OPENAI_BASE_URL has one in its host", () => {
-      const endpoint = defaultEndpoint({
-        ACTUALYZE_OPENAI_BASE_URL: "https://${gw_host}/openai/v1",
-      });
-      expect(endpoint).toMatchObject({
-        origin: undefined,
-        customEndpoint: true,
-        issue: { kind: "unknown", summary: "address uses gw_host" },
-      });
-    });
+    it.each([
+      ["is not a URL", "alice:hunter2@staging.example/openai/v1"],
+      ["has a placeholder", "https://alice:hunter2@${gw_host}/openai/v1"],
+    ])(
+      "has no origin and blames ACTUALYZE_OPENAI_BASE_URL, without its value, when that %s",
+      (_label, value) => {
+        const endpoint = defaultEndpoint({ ACTUALYZE_OPENAI_BASE_URL: value });
+        expect(endpoint.origin).toBeUndefined();
+        expect(endpoint.issue).toMatchObject({
+          kind: "blocking",
+          summary: "ACTUALYZE_OPENAI_BASE_URL is not a usable address",
+          unusableVariable: "terminal",
+        });
+        expect(JSON.stringify(endpoint)).not.toMatch(
+          /alice|hunter2|staging|gw_host/,
+        );
+      },
+    );
   });
 
   it("shows the host for https and the full origin otherwise", () => {

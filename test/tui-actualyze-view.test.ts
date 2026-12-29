@@ -45,7 +45,7 @@ import {
   type CatalogPayload,
   type CatalogProviderRecord,
 } from "../src/catalog-evidence";
-import { PROBE_KEYS } from "../src/constants";
+import { PROBE_KEYS, UNUSABLE_BASE_URL } from "../src/constants";
 import { closeActualyze, openActualyze } from "../src/tui-actualyze-view";
 import type { HostModel, HostProvider } from "../src/tui-models";
 
@@ -691,6 +691,210 @@ describe("a hidden provider with ACTUALYZE_OPENAI_BASE_URL set", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("an unusable ACTUALYZE_OPENAI_BASE_URL", () => {
+  const SUMMARY = "ACTUALYZE_OPENAI_BASE_URL is not a usable address";
+  const ON_SERVER =
+    /has no address until this is fixed.*environment of OpenCode's server, set ACTUALYZE_OPENAI_BASE_URL to a full address without placeholders.*unset it to use app\.actualyze\.ai.*restart OpenCode/;
+  const IN_TERMINAL =
+    /In this terminal, set ACTUALYZE_OPENAI_BASE_URL to a full address without placeholders.*unset it to use app\.actualyze\.ai.*restart OpenCode.*background service.*can send a key to another address/;
+  const listed: HostProvider = {
+    ...actualyzeProvider,
+    settings: { baseURL: UNUSABLE_BASE_URL, probe: "actualyze" },
+  };
+  const failed: State = {
+    ...READY,
+    hostProviders: [listed],
+    hostModels: [],
+    catalog: payload(
+      record({
+        endpointOrigin: unknownScalar(),
+        lastGoodAt: null,
+        models: [],
+        failure: { kind: "unreachable", at: AT },
+      }),
+    ),
+  };
+
+  beforeEach(() => {
+    vi.stubEnv(
+      "ACTUALYZE_OPENAI_BASE_URL",
+      "alice:hunter2@staging.example/${TENANT}/v1",
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function everything(node: unknown): string {
+    if (!node || typeof node !== "object") return "";
+    const { children = [] } = node as MockNode;
+    return [textOf(node), ...children.map(everything)].join("\n");
+  }
+
+  function expectNoValueAndNoLink(h: Harness): void {
+    expect(everything(h.root())).not.toMatch(
+      /alice|hunter2|staging\.example|TENANT|\$\{/,
+    );
+    expect(everything(h.root())).not.toMatch(
+      /app\.actualyze\.ai\/|account\/settings/,
+    );
+    expect(line(h.root(), "modelscout-footer")).not.toMatch(/copy link/);
+    h.press("y");
+    expect(h.copied).not.toHaveBeenCalled();
+  }
+
+  async function expectNoLinksScreen(
+    h: Harness,
+    advice: RegExp,
+  ): Promise<void> {
+    h.press("l");
+    await vi.waitFor(() =>
+      expect(paneText(h.root())).toContain(`No app links: ${SUMMARY}.`),
+    );
+    expect(paneText(h.root())).toMatch(advice);
+    expect(paneText(h.root())).not.toContain("settings.baseURL");
+    expectNoValueAndNoLink(h);
+    h.press("return");
+    expect(h.copied).not.toHaveBeenCalled();
+  }
+
+  function connectHintColor(h: Harness): unknown {
+    const content = findNodeById(h.root(), "modelscout-footer")?.content;
+    return (
+      content as { chunks: Array<{ text: string; fg?: unknown }> }
+    ).chunks.find((chunk) => chunk.text === "connect key")?.fg;
+  }
+
+  async function expectNoKeyPrompt(h: Harness): Promise<void> {
+    h.press("k");
+    await drain();
+    expect(h.dialog.prompt).not.toHaveBeenCalled();
+    expect(h.connectKey).not.toHaveBeenCalled();
+  }
+
+  it("of the server comes first on the no-key card of a listed provider, which still takes a key", async () => {
+    const h = harness({ ...NO_KEY, hostProviders: [listed] });
+    await openedAt(h, SUMMARY);
+    expect(line(h.root(), "modelscout-header")).toMatch(
+      new RegExp(`^● ACTUALYZE +${SUMMARY}$`),
+    );
+    const card = paneText(h.root());
+    expect(card).toMatch(ON_SERVER);
+    expect(card).toContain(
+      "the key still goes to any address your configuration names for Actualyze, here or in another project.",
+    );
+    expect(card).toContain("The key is visible while you type");
+    expect(card).not.toMatch(/Create a key in|this terminal/i);
+    expect(connectHintColor(h)).toEqual(color("text.base"));
+    expectNoValueAndNoLink(h);
+    await expectNoLinksScreen(h, ON_SERVER);
+    h.press("l");
+    await vi.waitFor(() =>
+      expect(paneText(h.root())).toContain("You can connect a key"),
+    );
+    await submitKey(h);
+    expect(h.connectKey.mock.calls[0]?.[0]).toMatchObject({
+      integrationID: "actualyze",
+      key: "aai_pat_test",
+    });
+  });
+
+  it("of this terminal turns k off for a hidden provider and promises nothing about where a key goes", async () => {
+    const h = harness(NO_KEY);
+    await openedAt(h, SUMMARY);
+    expect(line(h.root(), "modelscout-header")).toMatch(
+      new RegExp(`^● ACTUALYZE +${SUMMARY}$`),
+    );
+    const card = paneText(h.root());
+    expect(card).toMatch(IN_TERMINAL);
+    expect(card).not.toMatch(
+      /Create a key in|sends nothing|not sent|does not send|with k\b/,
+    );
+    expect(connectHintColor(h)).toEqual(color("text.action.primary.disabled"));
+    expectNoValueAndNoLink(h);
+    await expectNoKeyPrompt(h);
+    await expectNoLinksScreen(h, IN_TERMINAL);
+    expect(paneText(h.root())).not.toMatch(/sends nothing|not sent/);
+  });
+
+  it("of this terminal does not explain a failure the server reported", async () => {
+    const h = harness({ ...failed, hostProviders: [] });
+    await openedAt(h, /The connection failed/);
+    expect(status(h)).toMatch(/^▲ Could not reach the endpoint/);
+    expect(paneText(h.root())).not.toMatch(/this terminal/i);
+    await expectNoKeyPrompt(h);
+  });
+
+  it("of this terminal keeps k off when the server half does not answer", async () => {
+    const h = harness(NO_KEY);
+    h.catalog.mockRejectedValue({ type: "rpc.unavailable", message: "down" });
+    await openedAt(h, /server half did not answer/);
+    expect(paneText(h.root())).not.toMatch(/Connecting a key still works/);
+    expect(paneText(h.root())).toContain(SUMMARY);
+    await expectNoKeyPrompt(h);
+  });
+
+  it("of this terminal no longer matters once the provider is listed at a usable address", async () => {
+    const h = harness(NO_KEY);
+    await openedAt(h, SUMMARY);
+    await expectNoKeyPrompt(h);
+    h.setState({ ...NO_KEY, hostProviders: [actualyzeProvider] });
+    h.emitFact("provider.updated");
+    await vi.waitFor(() =>
+      expect(pane(h.root())).toMatch(/Connect an Actualyze API key/),
+    );
+    expect(connectHintColor(h)).toEqual(color("text.base"));
+    expect(everything(h.root())).not.toContain("ACTUALYZE_OPENAI_BASE_URL");
+    await submitKey(h);
+  });
+
+  it("explains an unreachable failure instead of the network or settings.baseURL", async () => {
+    const h = harness(failed);
+    await openedAt(h, SUMMARY);
+    expect(status(h)).toMatch(/^▲ No request sent/);
+    expect(line(h.root(), "modelscout-header")).toContain(SUMMARY);
+    const card = paneText(h.root());
+    expect(card).toMatch(ON_SERVER);
+    expect(card).not.toMatch(/VPN|settings\.baseURL|this terminal/i);
+    expectNoValueAndNoLink(h);
+    await expectNoLinksScreen(h, ON_SERVER);
+  });
+
+  it("does not blame settings.baseURL in a header too narrow for the summary", async () => {
+    const h = harness(failed);
+    h.context.renderer.terminalWidth = 60;
+    await openedAt(h, /connections c/);
+    expect(line(h.root(), "modelscout-header")).toMatch(/no usable address$/);
+  });
+
+  it("fits the header at 80 columns", async () => {
+    const h = harness(failed);
+    h.context.renderer.terminalWidth = 80;
+    await openedAt(h, SUMMARY);
+    expect(line(h.root(), "modelscout-header")).toMatch(
+      new RegExp(`^● ACTUALYZE +${SUMMARY}$`),
+    );
+  });
+
+  it("changes nothing for a provider whose settings.baseURL is usable", async () => {
+    const h = harness({
+      ...NO_KEY,
+      hostProviders: [
+        {
+          ...actualyzeProvider,
+          settings: { baseURL: "https://gw.example/openai/v1" },
+        },
+      ],
+    });
+    await openedAt(h, /Connect an Actualyze API key/);
+    expect(everything(h.root())).not.toContain("ACTUALYZE_OPENAI_BASE_URL");
+    h.press("y");
+    expect(h.copied).toHaveBeenLastCalledWith(
+      "https://gw.example/account/settings?tab=security",
+    );
   });
 });
 
