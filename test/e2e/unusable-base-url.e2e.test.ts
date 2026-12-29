@@ -314,7 +314,8 @@ async function expectNothingSent(key: string): Promise<void> {
   expect(outsideSockets).toEqual([]);
 }
 
-const toProduction = (sent: Sent) => sent.url.startsWith(PRODUCTION_ORIGIN);
+const toProduction = (sent: Sent) =>
+  URL.parse(sent.url)?.origin === PRODUCTION_ORIGIN;
 
 /** The mock's address without its scheme, as a member might type it. */
 const withoutScheme = () => `127.0.0.1:${mockPort}/openai/v1`;
