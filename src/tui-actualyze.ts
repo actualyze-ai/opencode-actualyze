@@ -6,6 +6,12 @@ import type {
 } from "./catalog-evidence";
 import { actualyzeBaseURL, normalizeEndpointURL } from "./actualyze";
 import {
+  addressPlaceholders,
+  shownAddress,
+  type AddressIssue,
+  type AddressPlaceholders,
+} from "./base-url";
+import {
   ACTUALYZE_BASE_URL,
   ACTUALYZE_INTEGRATION_ID,
   ACTUALYZE_LINK_PATHS,
@@ -58,9 +64,25 @@ export function actualyzeProviderID(
  * differs from the production one. The full URL is never kept.
  */
 export interface ActualyzeEndpoint {
-  /** Undefined when the configured base URL is not an http(s) URL. */
+  /**
+   * Undefined when the configured base URL is not an http(s) URL, or a
+   * placeholder in its origin has no known value; `issue` then says which.
+   */
   readonly origin: string | undefined;
   readonly customEndpoint: boolean;
+  /** What is, or may be, missing from a base URL with placeholders. */
+  readonly issue?: AddressIssue;
+}
+
+/** An endpoint whose base URL has placeholders, with the origin the server reported. */
+export function placeholderEndpoint(
+  placeholders: AddressPlaceholders,
+  reported: CatalogProviderRecord["endpointOrigin"] | undefined,
+): ActualyzeEndpoint {
+  const { origin, issue } = shownAddress(placeholders, reported);
+  // The path is not known here, so the endpoint counts as custom even on
+  // production's origin.
+  return { origin, customEndpoint: true, ...(issue ? { issue } : {}) };
 }
 
 const BUILT_IN_URL = normalizeEndpointURL(ACTUALYZE_BASE_URL);
@@ -84,10 +106,12 @@ export function actualyzeEndpoint(baseURL: unknown): ActualyzeEndpoint {
   if (typeof baseURL !== "string")
     return { origin: undefined, customEndpoint: true };
   const normalized = normalizeEndpointURL(baseURL);
-  if (normalized === undefined)
+  const origin =
+    normalized === undefined ? undefined : new URL(normalized).origin;
+  if (origin === undefined || origin.includes("${"))
     return { origin: undefined, customEndpoint: true };
   return {
-    origin: new URL(normalized).origin,
+    origin,
     customEndpoint: normalized !== BUILT_IN_URL,
   };
 }
@@ -103,7 +127,14 @@ export function defaultEndpoint(
   env: Readonly<Record<string, string | undefined>> = globalThis.process?.env ??
     {},
 ): ActualyzeEndpoint {
-  return actualyzeEndpoint(actualyzeBaseURL(env));
+  const baseURL = actualyzeBaseURL(env);
+  const placeholders = addressPlaceholders({
+    id: ACTUALYZE_PROVIDER_ID,
+    settings: { baseURL },
+  });
+  return placeholders
+    ? placeholderEndpoint(placeholders, undefined)
+    : actualyzeEndpoint(baseURL);
 }
 
 export { displayOrigin } from "./format";

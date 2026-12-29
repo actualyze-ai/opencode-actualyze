@@ -365,6 +365,75 @@ describe("provider grouping with evidence", () => {
     });
   });
 
+  describe("a base URL with a placeholder", () => {
+    const grouped = (
+      baseURL: string,
+      payload?: CatalogPayload,
+      provider: Partial<HostProvider> = {},
+    ) =>
+      collectModelGroups(
+        {
+          providers: [{ ...orionProvider, settings: { baseURL }, ...provider }],
+          models: [hostModel()],
+        },
+        payload,
+      )[0];
+    const reporting = (origin: string) =>
+      catalog([
+        evidenceProvider({
+          endpointOrigin: knownScalar(origin, "pre-existing", "configured"),
+        }),
+      ]);
+
+    it("takes its endpoint from the evidence, without an issue once it is complete", () => {
+      const group = grouped(
+        "https://${GW_HOST}/v1",
+        reporting("https://gw.example"),
+      );
+      expect(group?.endpoint).toBe("https://gw.example");
+      expect(group).not.toHaveProperty("addressIssue");
+    });
+
+    it("has no endpoint and names the variable the evidence shows as unset", () => {
+      const group = grouped(
+        "https://alice:hunter2@${GW_HOST}/v1",
+        reporting("https://${gw_host}"),
+      );
+      expect(group?.endpoint).toBeUndefined();
+      expect(group?.addressIssue).toMatchObject({
+        kind: "blocking",
+        summary: "GW_HOST is not set",
+      });
+      expect(JSON.stringify(group)).not.toMatch(/alice|hunter2/);
+    });
+
+    it("only names the variable without evidence", () => {
+      const group = grouped("https://${GW_HOST}/v1");
+      expect(group?.endpoint).toBeUndefined();
+      expect(group?.addressIssue).toMatchObject({
+        kind: "unknown",
+        summary: "address uses GW_HOST",
+      });
+    });
+
+    it("respects the host provider's integration", () => {
+      expect(
+        grouped("https://${GW_HOST}/v1", reporting("https://${gw_host}"), {
+          integrationID: "console",
+        })?.addressIssue?.summary,
+      ).toBe("GW_HOST is not filled in");
+    });
+
+    it("never becomes the endpoint of a provider the host does not list", () => {
+      const [group] = collectModelGroups(
+        { providers: [], models: [] },
+        reporting("https://${gw_host}"),
+      );
+      expect(group).toMatchObject({ id: "orion", hasEvidence: true });
+      expect(group?.endpoint).toBeUndefined();
+    });
+  });
+
   it("shows evidence providers the host does not list, named by ID", () => {
     const [group] = collectModelGroups(
       { providers: [], models: [] },

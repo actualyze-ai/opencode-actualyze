@@ -226,6 +226,17 @@ describe("endpoint", () => {
         }),
       ).toEqual(BUILT_IN_ENDPOINT);
     });
+
+    it("has no origin and names the variable when ACTUALYZE_OPENAI_BASE_URL has one in its host", () => {
+      const endpoint = defaultEndpoint({
+        ACTUALYZE_OPENAI_BASE_URL: "https://${gw_host}/openai/v1",
+      });
+      expect(endpoint).toMatchObject({
+        origin: undefined,
+        customEndpoint: true,
+        issue: { kind: "unknown", summary: "address uses gw_host" },
+      });
+    });
   });
 
   it("shows the host for https and the full origin otherwise", () => {

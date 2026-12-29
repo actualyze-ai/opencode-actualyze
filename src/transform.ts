@@ -18,6 +18,7 @@
  */
 import type { Plugin } from "@opencode/plugin";
 import { addActualyzeProvider, type ActualyzeAddition } from "./actualyze";
+import { expandBaseURL, expandsPlaceholders } from "./base-url";
 import {
   ACTUALYZE_BASE_URL,
   NEVER_PROBED_PROVIDER_IDS,
@@ -87,25 +88,6 @@ function stringHeaders(
 }
 
 /**
- * `baseURL` with each `${NAME}` replaced from the environment, as OpenCode
- * does when it resolves a model (`prepareProviderURL`). A placeholder whose
- * variable is unset stays, and `discoverProvider` sends nothing for it.
- * `${AWS_REGION}` also stays when `settings.region` names another region,
- * because only newer releases prefer that setting.
- */
-export function expandBaseURL(
-  baseURL: string,
-  region: unknown,
-  env: Readonly<Record<string, string | undefined>>,
-): string {
-  return baseURL.replace(/\$\{([^}]+)\}/g, (placeholder, name: string) =>
-    name === "AWS_REGION" && typeof region === "string" && region !== env[name]
-      ? placeholder
-      : (env[name] ?? placeholder),
-  );
-}
-
-/**
  * A provider is a discovery target when it has `settings.baseURL` and
  * either opts in with `settings.probe`, or is auto-eligible: absent from the
  * recorded pre-config provider set, no `canonical`, and the
@@ -123,13 +105,9 @@ export function eligibleTarget(
   const configured = nonEmptyString(settings?.baseURL);
   if (!configured) return undefined;
   const integrationID = provider.integrationID ?? provider.id;
-  // A provider the OpenCode Console supplies belongs to another integration,
-  // and one with a `canonical` can inherit its address. Console config cannot
-  // read variables with `{env:NAME}`, so it must not make discovery send one.
-  const baseURL =
-    integrationID === provider.id && provider.canonical === undefined
-      ? expandBaseURL(configured, settings?.region, env)
-      : configured;
+  const baseURL = expandsPlaceholders(provider)
+    ? expandBaseURL(configured, settings?.region, env)
+    : configured;
   const probe = nonEmptyString(settings?.probe);
   if (
     !probe &&
