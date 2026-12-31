@@ -137,18 +137,18 @@
   "overrides": {
     "@opencode/util": {
       "cross-spawn": "^7.1.1",
-      "glob": "^14.0.6",
+      "glob": "^15.0.20",
       "minimatch": "^11.0.31",
       "tar": "^8.2.2"
     },
     "@opencode/simulation": {
-      "ws": "^8.23.0"
+      "ws": "^8.23.4"
     },
     "babel-plugin-jsx-dom-expressions": {
       "parse5": "^8.1.1"
     },
     "engine.io-client": {
-      "ws": "^8.23.0"
+      "ws": "^8.23.4"
     },
     "gitlab-ai-provider": {
       "zod": "^4.6.6"
